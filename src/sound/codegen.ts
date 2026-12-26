@@ -80,7 +80,7 @@ export interface Generated {
 const RESERVED = new Set(
   (
     'break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await async of ' +
-    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger voiceFade voiceNote voiceGate voiceTake fadeOut fadeIn fadeDecay fadeAudible completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo kitAssetChunks kitAssetAck residentSample CAPACITY_16 kitStepSequencer musicalClock defineSubgraph forIndex boxCore boxResets resettable'
+    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger voiceFade voiceNote voiceGate voiceTake fadeOut fadeIn fadeDecay fadeAudible completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo kitStart kitAssetChunks kitAssetAck residentSample CAPACITY_16 kitStepSequencer musicalClock defineSubgraph forIndex boxCore boxResets resettable'
   ).split(' '),
 );
 const jsName = (id: string) => (RESERVED.has(id) ? `${id}$` : id);
@@ -466,6 +466,9 @@ export function generate(
   // A den block with assets plays one channel: one instance for each channel of its sounds.
   if (residents.size)
     assetLines.push(
+      // The live engine starts all held Samplers on the same sample, without resetting the rest of the patch.
+      "const kitStart = state.bool(false).named('kit_startSamplers');",
+      "event<{ value: number }>({ from: 'main', name: 'kitStartSamplers' }).onReceive(() => { kitStart.write(true); });",
       "const kitStereo = (make: (channel: 'left' | 'right') => any) => { const left = make('left'), right = make('right'); return { tick: (...args: any[]) => ({ left: left.tick(...args), right: right.tick(...args) }) }; };",
     );
   if (boxAudio.size || boxBytes.size) need('@unworklet/core', 'f64', 'i32', 'f32', 'select');
@@ -644,6 +647,7 @@ export function generate(
           const port = ports.get(portId)!;
           let expr = inputExpr(n, port, scope);
           if (portId === 'reset' && freshFlags.has(id)) expr = `${expr}.or(${freshFlags.get(id)})`;
+          if (portId === 'trigger' && freshFlags.has(id)) expr = `${expr}.or(kitStart.read())`;
           // A cleared voice starts cold: stateful blocks see silence on their audio inputs (den createInstrument).
           if (
             scope === 'voice' &&
@@ -868,6 +872,7 @@ export function generate(
           );
         });
         w.push('panic.write(false);');
+        if (freshFlags.size) w.push('kitStart.write(false);');
         for (const asset of assets)
           if (asset.kind === 'left' && asset.node) w.push(`${asset.event}_fresh.write(false);`);
         if (voiceInNode) {

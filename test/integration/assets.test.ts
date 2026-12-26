@@ -347,6 +347,7 @@ describe('a sampler plays an audio asset', () => {
         { name: 'kitAsset1', payload: { data: first, offset: 0 }, atQuantum: 4 },
         { name: 'kitAsset0', payload: { data: second, offset: 0 }, atQuantum: 30 },
         { name: 'kitAsset1', payload: { data: second, offset: 0 }, atQuantum: 30 },
+        { name: 'kitStartSamplers', payload: { value: 1 }, atQuantum: 50 },
       ],
     });
     const out = result.outputs.main![0]!;
@@ -357,6 +358,8 @@ describe('a sampler plays an audio asset', () => {
     const again = out.findIndex((s, i) => i >= 30 * 128 && s < -1e-6);
     expect(again).toBeLessThan(30 * 128 + 4);
     for (let k = 0; k < 2000; k++) expect(out[again + k]).toBeCloseTo(second[k]!, 5);
+    // The shared trigger starts on the very first sample of the block, just like a rising gate.
+    for (let k = 0; k < 800; k++) expect(out[50 * 128 + k]).toBeCloseTo(second[k]!, 5);
   });
 });
 

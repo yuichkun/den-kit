@@ -1,8 +1,6 @@
 // Audio assets in the sound, without audio: a codebox names the assets it reads
-// by their paths written out, a sampler's sound must be an audio asset of the
-// work and follows it when it is renamed, the samples a slot gets are mixed,
-// picked and cut as the slot says, and newer assets are never overwritten by
-// older ones still being read.
+// by their paths written out, a sampler's sound follows it when renamed, and
+// slots keep their owners and capacities across edits.
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import {
@@ -13,9 +11,9 @@ import {
   audioChunks,
   decodedAsset,
   slotSamples,
+  updatedAssets,
   type AssetLoad,
 } from '../../../src/sound/assets.ts';
-import { AudioEngine } from '../../../src/sound/audio-engine.ts';
 import { generate } from '../../../src/sound/codegen.ts';
 import { inlineCodebox } from '../../../src/sound/codebox.ts';
 import { sha256 } from '../../../src/work/files.ts';
@@ -361,117 +359,39 @@ describe("a sampler's sound", () => {
   });
 });
 
-describe('the assets the running sound gets', () => {
-  it('older loads still being read do not overwrite the newer ones in any slot', async () => {
-    const engine = new AudioEngine();
-    const emitted: Record<string, number[]> = { a: [], b: [] };
-    const emit = (slot: string) => (p: unknown) =>
-      emitted[slot]!.push((p as { data: Uint8Array }).data[0]!);
-    // A processor that is about to play, with its two slots.
-    Object.assign(engine as unknown as Record<string, unknown>, {
-      incoming: { events: { a: { emit: emit('a') }, b: { emit: emit('b') } } },
-      incomingSent: new Map(),
-    });
-    let release: () => void = () => undefined;
-    const slow = new Promise<void>(r => (release = r));
-    const load = (event: string, key: string, byte: number, wait?: Promise<void>): AssetLoad => ({
-      event,
-      kind: 'bytes',
-      key,
-      read: async () => {
-        await wait;
-        return new Uint8Array([byte]);
-      },
-    });
-    engine.setAssets([load('a', 'old-a', 1, slow), load('b', 'old-b', 2)]);
-    engine.setAssets([load('a', 'new-a', 3), load('b', 'new-b', 4)]);
-    for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
-    release();
-    for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
-    expect(emitted).toEqual({ a: [3], b: [4] });
+describe('the slots of a processor that still plays', () => {
+  const slot = (event: string, node: string, key: string): AssetLoad => ({
+    event,
+    node,
+    key,
+    config: 'sound',
+    kind: 'left',
+    capacity: MIN_ASSET_FRAMES,
+    read: async () => null,
   });
-  it("newer loads that keep a slot's contents let the send already under way finish it", async () => {
-    const engine = new AudioEngine();
-    const emitted: number[] = [];
-    Object.assign(engine as unknown as Record<string, unknown>, {
-      incoming: {
-        events: { a: { emit: (p: unknown) => emitted.push((p as { data: Uint8Array }).data[0]!) } },
-      },
-      incomingSent: new Map(),
-    });
-    let release: () => void = () => undefined;
-    const slow = new Promise<void>(r => (release = r));
-    const load = (wait?: Promise<void>): AssetLoad => ({
+  it('keeps a deleted Sampler and routes the new choice by Sampler, with the original capacity', () => {
+    const kick = slot('a', 'drum1', 'kick');
+    const hat = slot('b', 'drum2', 'hat');
+    const edit = { ...slot('a', 'drum2', 'snare'), capacity: MAX_ASSET_FRAMES };
+    const changed = updatedAssets([kick, hat], [edit]);
+    expect(changed[0]).toBe(kick);
+    expect(changed[1]).toEqual({ ...edit, event: 'b', capacity: MIN_ASSET_FRAMES });
+    expect(updatedAssets(changed, [edit])[1]).toBe(changed[1]);
+  });
+
+  it('uses a codebox asset only for the same path and kind', () => {
+    const audio: AssetLoad = {
       event: 'a',
-      kind: 'bytes',
-      key: 'same',
-      read: async () => {
-        await wait;
-        return new Uint8Array([7]);
-      },
-    });
-    engine.setAssets([load(slow)]);
-    // The same contents again, as a new list of loads (any edit sends one).
-    engine.setAssets([load()]);
-    for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
-    release();
-    for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
-    expect(emitted).toEqual([7]);
-  });
-  it("a sound's two channels go chunk for chunk, no more on their way than the processor's rings hold", async () => {
-    const frames = ASSET_CHUNK_FRAMES * 6;
-    const decoder = globalThis as { OfflineAudioContext?: unknown };
-    const before = decoder.OfflineAudioContext;
-    decoder.OfflineAudioContext = class {
-      decodeAudioData() {
-        return Promise.resolve({
-          numberOfChannels: 2,
-          length: frames,
-          getChannelData: (c: number) => new Float32Array(frames).fill(c ? -0.5 : 0.5),
-        });
-      }
+      kind: 'left',
+      path: 'assets/b.wav',
+      key: 'b',
+      read: async () => null,
     };
-    try {
-      const engine = new AudioEngine();
-      const sent: Array<[string, number]> = [];
-      let ack: (p: { chunks: number }) => void = () => undefined;
-      const emit = (slot: string) => (p: unknown) =>
-        sent.push([slot, (p as { offset: number }).offset]);
-      Object.assign(engine as unknown as Record<string, unknown>, {
-        ctx: { sampleRate: 48000 },
-        incoming: {
-          events: {
-            l: { emit: emit('l') },
-            r: { emit: emit('r') },
-            kitAssetAck: { on: (handler: typeof ack) => ((ack = handler), () => undefined) },
-          },
-        },
-        incomingSent: new Map(),
-      });
-      const load = (event: string, kind: 'left' | 'right'): AssetLoad => ({
-        event,
-        kind,
-        key: 'long',
-        read: async () => new Uint8Array([1]),
-        capacity: assetCapacity(frames),
-      });
-      engine.setAssets([load('l', 'left'), load('r', 'right')]);
-      for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
-      // Both first chunks first, side by side, and no more than eight before the processor says any arrived.
-      expect(sent.slice(0, 2)).toEqual([
-        ['l', 0],
-        ['r', 0],
-      ]);
-      expect(sent.length).toBe(8);
-      ack({ chunks: 8 });
-      for (let i = 0; i < 10; i++) await new Promise(r => setTimeout(r, 0));
-      expect(sent.length).toBe(12);
-      expect(sent.map(([, offset]) => offset)).toEqual(
-        [0, 1, 2, 3, 4, 5].flatMap(k => [k * ASSET_CHUNK_FRAMES, k * ASSET_CHUNK_FRAMES]),
-      );
-    } finally {
-      decoder.OfflineAudioContext = before;
-    }
+    const bytes: AssetLoad = { ...audio, event: 'b', kind: 'bytes' };
+    const added = { ...audio, path: 'assets/a.wav', key: 'a' };
+    const next = updatedAssets([audio, bytes], [added, { ...audio, event: 'b', key: 'next' }]);
+    expect(next[0]).toEqual({ ...audio, key: 'next' });
+    expect(next[1]).toBe(bytes);
   });
 });
 

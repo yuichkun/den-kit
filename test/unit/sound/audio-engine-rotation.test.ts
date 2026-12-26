@@ -3,7 +3,7 @@
 // context until the swap, with its volume, health mute, stop (⌘.) and input, and a node that cannot be made is
 // tried once more in a new context while its load is still the newest. And listening to what the speakers get
 // (`listen`): the copy has no gap, because the context is not replaced for upkeep while it is made. And what a node is
-// sent to go silent, and when a patch that was muted because it ran away is heard again.
+// sent to go silent, when a patch that ran away is heard again, and which assets reach each processor.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createNode } from '@unworklet/core';
 import {
@@ -12,6 +12,7 @@ import {
   type EngineOptions,
   type LoadInfo,
 } from '../../../src/sound/audio-engine.ts';
+import { ASSET_CHUNK_FRAMES, assetCapacity, type AssetLoad } from '../../../src/sound/assets.ts';
 import type { Artifact } from '../../../src/sound/compile/protocol.ts';
 
 vi.mock('@unworklet/core', () => ({ createNode: vi.fn() }));
@@ -128,6 +129,7 @@ class FakeTap extends FakeNode {
 
 /** A processor that cannot be made in a context that already made this many nodes, as when its memory runs out. */
 let roomFor = Infinity;
+let assetEvents: Record<string, unknown>;
 const made: Array<{
   ctx: FakeContext;
   dispose: ReturnType<typeof vi.fn>;
@@ -144,6 +146,7 @@ beforeEach(() => {
   made.length = 0;
   wires.length = 0;
   roomFor = Infinity;
+  assetEvents = {};
   vi.stubGlobal('AudioContext', FakeContext);
   vi.stubGlobal('GainNode', FakeNode);
   vi.stubGlobal('AnalyserNode', FakeAnalyser);
@@ -165,6 +168,10 @@ beforeEach(() => {
       params: {},
       midi: { midi: { send: (event: unknown) => sent.push(event) } },
       events: {
+        ...assetEvents,
+        ...('kitAssetAck' in assetEvents && {
+          kitStartSamplers: { emit: () => sent.push('start') },
+        }),
         kitHealth: { on: (listener: () => void) => health.push(listener) },
         reset: { emit: () => sent.push('reset') },
       },
@@ -236,6 +243,209 @@ it('blocks previews and host readiness as soon as the audio context stops', asyn
   ctx.onstatechange!();
   expect(engine.running).toBe(true);
   await engine.dispose();
+});
+
+describe('the assets the running sound gets', () => {
+  const bytes = (event: string, key: string, byte: number, wait?: Promise<void>): AssetLoad => ({
+    event,
+    key,
+    kind: 'bytes',
+    path: event,
+    read: async () => {
+      await wait;
+      return Uint8Array.of(byte);
+    },
+  });
+
+  it('older loads still being read do not overwrite the newer ones in any slot', async () => {
+    const engine = await running({});
+    const emitted: Record<string, number[]> = { a: [], b: [] };
+    const slot = (name: string) => ({
+      emit: ({ data }: { data: Uint8Array }) => emitted[name]!.push(data[0]!),
+    });
+    assetEvents = { a: slot('a'), b: slot('b') };
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => (release = resolve));
+    await engine.load(artifact('a'), {
+      ...info(),
+      assets: [bytes('a', 'a', 0), bytes('b', 'b', 0)],
+    });
+    await engine.settled();
+    emitted.a = [];
+    emitted.b = [];
+    engine.setAssets([bytes('a', 'old-a', 1, slow), bytes('b', 'old-b', 2)]);
+    engine.setAssets([bytes('a', 'new-a', 3), bytes('b', 'new-b', 4)]);
+    await vi.waitFor(() => expect(emitted).toEqual({ a: [3], b: [4] }));
+    release();
+    await engine.settled();
+    expect(emitted).toEqual({ a: [3], b: [4] });
+    await engine.dispose();
+  });
+
+  it("newer loads that keep a slot's contents let the send already under way finish it", async () => {
+    const engine = await running({});
+    const emitted: number[] = [];
+    assetEvents = { a: { emit: ({ data }: { data: Uint8Array }) => emitted.push(data[0]!) } };
+    let release!: () => void;
+    const slow = new Promise<void>(resolve => (release = resolve));
+    await engine.load(artifact('a'), { ...info(), assets: [bytes('a', 'same', 7, slow)] });
+    engine.setAssets([bytes('a', 'same', 8)]);
+    release();
+    await engine.settled();
+    expect(emitted).toEqual([7]);
+    await engine.dispose();
+  });
+
+  /** Acknowledge chunks by hand so no test depends on the display's frame rate. */
+  function sounds(count: number, chunks: number) {
+    const frames = ASSET_CHUNK_FRAMES * chunks;
+    const samples = new Float32Array(frames);
+    vi.stubGlobal(
+      'OfflineAudioContext',
+      class {
+        async decodeAudioData() {
+          return { numberOfChannels: 1, length: frames, getChannelData: () => samples };
+        }
+      },
+    );
+    const sent: Array<[string, number]> = [];
+    let heard!: (data: { chunks: number }) => void;
+    assetEvents = { kitAssetAck: { on: (callback: typeof heard) => (heard = callback) } };
+    const assets = Array.from({ length: count * 2 }, (_, i): AssetLoad => {
+      const event = 'slot' + i;
+      assetEvents[event] = { emit: ({ offset }: { offset: number }) => sent.push([event, offset]) };
+      const node = 'sampler' + Math.floor(i / 2);
+      return {
+        node,
+        event,
+        kind: i % 2 ? 'right' : 'left',
+        key: node + '-' + frames,
+        capacity: assetCapacity(frames),
+        read: async () => Uint8Array.of(1),
+      };
+    });
+    return { assets, sent, ack: (chunks: number) => heard({ chunks }) };
+  }
+
+  it("a sound's two channels go chunk for chunk, no more on their way than the processor's rings hold", async () => {
+    const engine = await running({});
+    const { assets, sent, ack } = sounds(1, 6);
+    const loading = engine.load(artifact('a'), { ...info(), assets });
+    await vi.waitFor(() =>
+      expect(sent).toEqual([
+        ['slot0', 0],
+        ['slot1', 0],
+      ]),
+    );
+    ack(2);
+    await loading;
+    await vi.waitFor(() => expect(sent.length).toBe(10));
+    ack(8);
+    await engine.settled();
+    expect(sent.length).toBe(12);
+    expect(sent.map(([, offset]) => offset)).toEqual(
+      [0, 1, 2, 3, 4, 5].flatMap(k => [k * ASSET_CHUNK_FRAMES, k * ASSET_CHUNK_FRAMES]),
+    );
+    await engine.dispose();
+  });
+
+  it('keeps the old sound through the first round, then starts every Sampler on the same sample', async () => {
+    const engine = await running({});
+    await engine.load(artifact('before'), info());
+    const { assets, sent, ack } = sounds(5, 3);
+    let release!: (data: Uint8Array) => void;
+    const download = new Promise<Uint8Array>(resolve => (release = resolve));
+    const read = vi.fn(() => download);
+    const loading = engine.load(artifact('after'), {
+      ...info(),
+      assets: assets.map(a => ({ ...a, read })),
+    });
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    expect(engine.currentHash).toBe('before');
+    release(Uint8Array.of(1));
+    await vi.waitFor(() => expect(sent.length).toBe(8));
+    ack(8);
+    await vi.waitFor(() => expect(sent.length).toBe(10));
+    expect(read).toHaveBeenCalledTimes(5);
+    expect(sent).toEqual(assets.map(a => [a.event, 0]));
+    expect(engine.currentHash).toBe('before');
+    expect(made[1]!.sent).toEqual([]);
+    ack(2);
+    await loading;
+    expect(engine.currentHash).toBe('after');
+    expect(made[0]!.sent).toEqual([]);
+    expect(made[1]!.sent).toEqual(['start']);
+    await vi.waitFor(() => expect(sent.length).toBe(18));
+    ack(8);
+    await vi.waitFor(() => expect(sent.length).toBe(26));
+    ack(8);
+    await engine.settled();
+    expect(
+      sent
+        .slice(10, 20)
+        .map(([name]) => name)
+        .sort(),
+    ).toEqual(assets.map(a => a.event));
+    expect(sent.slice(10).map(([, offset]) => offset)).toEqual(
+      [1, 2].flatMap(k => assets.map(() => k * ASSET_CHUNK_FRAMES)),
+    );
+    await engine.dispose();
+  });
+
+  it('updates matching slots of both processors while the next processor is being made', async () => {
+    const engine = await running({});
+    const written: number[][] = [[], [], []];
+    const port = (n: number) => ({
+      emit: ({ data }: { data: Uint8Array }) => written[n]!.push(data[0]!),
+    });
+    assetEvents = { a: port(0), b: port(1) };
+    const left = bytes('a', 'first', 1);
+    const right = bytes('b', 'second', 2);
+    await engine.load(artifact('before'), { ...info(), assets: [left, right] });
+    await engine.settled();
+    assetEvents = { a: port(2) };
+    const next = engine.load(artifact('after'), { ...info(), assets: [{ ...right, event: 'a' }] });
+    engine.setAssets([{ ...bytes('a', 'third', 3), path: 'b' }]);
+    await next;
+    await engine.settled();
+    expect(written).toEqual([[1], [2, 3], [3]]);
+    await engine.dispose();
+  });
+
+  it('drops the wait for an obsolete read and ignores its late result', async () => {
+    const engine = await running({});
+    const { assets, sent, ack } = sounds(1, 1);
+    let finish!: (contents: Uint8Array) => void;
+    const reading = new Promise<Uint8Array>(resolve => (finish = resolve));
+    const read = vi.fn(() => reading);
+    const loading = engine.load(artifact('a'), {
+      ...info(),
+      assets: assets.map(a => ({ ...a, key: 'slow', read })),
+    });
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    engine.setAssets(assets);
+    await vi.waitFor(() => expect(sent.length).toBe(2));
+    ack(2);
+    await loading;
+    await engine.settled();
+    finish(Uint8Array.of(9));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(sent.length).toBe(2);
+    await engine.dispose();
+  });
+
+  it('lets a suspended context stop a swap waiting for the processor', async () => {
+    const engine = await running({});
+    const { assets, sent } = sounds(1, 2);
+    const loading = engine.load(artifact('a'), { ...info(), assets });
+    await vi.waitFor(() => expect(sent.length).toBe(2));
+    FakeContext.made[0]!.state = 'suspended';
+    await loading;
+    await engine.settled();
+    expect(engine.currentHash).toBeNull();
+    expect(made[0]!.dispose).toHaveBeenCalledOnce();
+    await engine.dispose();
+  });
 });
 
 describe('replacing the audio context', () => {

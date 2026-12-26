@@ -18,7 +18,8 @@ import { testSignal as testSignalData } from './analysis.ts';
 import {
   ASSET_CHUNKS_IN_FLIGHT,
   MIN_ASSET_FRAMES,
-  audioChunks,
+  streamAudio,
+  updatedAssets,
   bytesPayload,
   decodedAsset,
   type AssetLoad,
@@ -42,6 +43,9 @@ export const PARAM_GLIDE_SECONDS = 0.015;
 
 /** The output stays silent after a bad signal (`onHealth`) until none has come for this long. */
 const HEALTH_PAUSE_MS = 250;
+
+/** Share a slow connection among a few sounds at a time so individual downloads can finish. */
+const SOUND_READS_AT_ONCE = 3;
 
 export interface LoadInfo {
   values: Record<string, number>;
@@ -76,6 +80,11 @@ function sameProcessor(a: Artifact, b: Artifact) {
  */
 type Health = { is: 'heard'; times: number[]; from: number } | { is: 'muted' };
 
+interface Loading {
+  info: LoadInfo;
+  live?: Live;
+}
+
 interface Live {
   node: Node;
   gain: GainNode;
@@ -86,8 +95,11 @@ interface Live {
   master: GainNode;
   /** Its context's input bus: what an effect hears goes in there. */
   input: GainNode;
-  /** The key of what was sent to each asset slot. */
-  sent: Map<string, string>;
+  /** Sounds whose first chunk has yet to be sent, and chunks the processor has yet to acknowledge. */
+  pending: Map<AssetLoad, () => void>;
+  reading: number;
+  inFlight: number;
+  waiting: Array<() => void>;
 }
 
 /** Why the sound does not run: what went wrong when den-kit started it, or what stopped it. */
@@ -211,15 +223,12 @@ export class AudioEngine {
   private finishPreview: ((error?: string) => void) | null = null;
   private phraseTimers: Array<ReturnType<typeof setTimeout>> = [];
   private health: Health = { is: 'heard', times: [], from: 0 };
-  /** The node being swapped in (not yet `current`): it may run away in its very first render quanta. */
-  private incoming: Node | null = null;
+  /** The newest load owns its values and slots even before its processor exists. */
+  private loading: Loading | null = null;
   /** A stopped node waiting for a fresh compile receives no notes, values or assets. */
   private stopped: boolean | { waiting: Live } = false;
-  private loadSerial = 0;
   /** Nodes made in the context, disposed or not: a disposed node's processor runs until the context closes. */
   private made = 0;
-  /** The values the newest load began with, kept up to date until its node plays. */
-  private loadingValues: Record<string, number> | null = null;
   /** The context being replaced: loads wait for it, so that one replacement serves them all. */
   private rotating: Promise<void> | null = null;
   /** Where a host runs the audio: a context it made that does not run yet. The next start goes on with it. */
@@ -228,8 +237,6 @@ export class AudioEngine {
   private listening: { to: Listener; tap: Tap } | null = null;
   /** Assets on their way to a processor, and an audio input being opened. */
   private unsettled = new Set<Promise<void>>();
-  private assetLoads: AssetLoad[] = [];
-  private incomingSent: Map<string, string> | null = null;
   private readonly options: Required<Omit<EngineOptions, 'output'>>;
   private readonly events: EngineEvents;
 
@@ -424,7 +431,6 @@ export class AudioEngine {
    * context that made others is tried once more in a new context: the disposed ones may hold what it needs.
    */
   async load(artifact: Artifact, info: LoadInfo): Promise<void> {
-    const serial = ++this.loadSerial;
     // A newly opened work can resume the same sound once its own compile agrees.
     if (
       typeof this.stopped === 'object' &&
@@ -433,6 +439,7 @@ export class AudioEngine {
       !this.rotating &&
       sameProcessor(this.stopped.waiting.artifact, artifact)
     ) {
+      this.loading = null;
       this.current = this.stopped.waiting;
       this.stopped = true;
       for (const [name, value] of Object.entries(info.values))
@@ -442,13 +449,16 @@ export class AudioEngine {
       return;
     }
     this.discardWaiting();
+    const load: Loading = { info: { ...info } };
+    this.loading = load;
     try {
-      await this.swapIn(artifact, info, serial, false);
+      await this.swapIn(artifact, load, false);
     } catch (error) {
       // Only while it is still the newest load: a newer load or an unload has the last word.
-      if (!(error instanceof NodeFailure) || this.made < 2 || serial !== this.loadSerial)
-        throw error;
-      await this.swapIn(artifact, info, serial, true);
+      if (!(error instanceof NodeFailure) || this.made < 2 || load !== this.loading) throw error;
+      await this.swapIn(artifact, load, true);
+    } finally {
+      if (this.loading === load) this.loading = null;
     }
   }
 
@@ -476,20 +486,15 @@ export class AudioEngine {
     return data.every(sample => Math.abs(sample) < 1e-3);
   }
 
-  private async swapIn(
-    artifact: Artifact,
-    info: LoadInfo,
-    serial: number,
-    fresh: boolean,
-  ): Promise<void> {
+  private async swapIn(artifact: Artifact, load: Loading, fresh: boolean): Promise<void> {
     if (!this.ctx || !this.master) throw new Error('Audio is not running.');
-    this.loadingValues = info.values;
+    const { info } = load;
     if (!this.rotating && (fresh || this.shouldRotate(artifact)))
       this.rotating = this.rotate(!fresh).finally(() => {
         this.rotating = null;
       });
     if (this.rotating) await this.rotating;
-    if (serial !== this.loadSerial || !this.ctx || !this.master || !this.inputBus) return; // a newer load won, or the engine was let go of
+    if (load !== this.loading || !this.ctx || !this.master || !this.inputBus) return; // a newer load won, or the engine was let go of
     const hosted = !!this.options.host;
     const ctx = this.ctx;
     const master = this.master;
@@ -520,7 +525,7 @@ export class AudioEngine {
     const pending = createNode(ctx, processor, { initial: info.values });
     pending.then(
       node => {
-        if (serial !== this.loadSerial || this.ctx !== ctx) {
+        if (load !== this.loading || this.ctx !== ctx) {
           node.dispose();
           this.stats.disposed++;
         }
@@ -531,24 +536,32 @@ export class AudioEngine {
       hosted ? pending : timeout(pending, 15000, 'The audio worklet did not become ready in 15 s.')
     ).catch(error => {
       // A newer load won, or the engine was let go of: what failed is no longer wanted.
-      if (serial !== this.loadSerial || this.ctx !== ctx) return null;
+      if (load !== this.loading || this.ctx !== ctx) return null;
       throw new NodeFailure(error instanceof Error ? error.message : String(error));
     })) as Node | null;
     if (!node) return;
     this.stats.created++;
-    if (serial !== this.loadSerial || this.ctx !== ctx) return; // a newer load won; the late node was disposed above
+    if (load !== this.loading || this.ctx !== ctx) return; // a newer load won; the late node was disposed above
     const gain = new GainNode(ctx, { gain: 0 });
     if (!Object.hasOwn(node.outputs, 'main')) {
       node.dispose();
       this.stats.disposed++;
       throw new Error('The patch has no main output.');
     }
-    this.incoming = node;
-    // Assets go in before the node is heard (they arrive at a block boundary).
-    const sent = new Map<string, string>();
-    this.incomingSent = sent;
-    this.assetLoads = info.assets ?? [];
-    this.settling(this.sendAssets(node, sent));
+    const live: Live = {
+      node,
+      gain,
+      artifact,
+      info,
+      ctx,
+      master,
+      input,
+      pending: new Map(),
+      reading: 0,
+      inFlight: 0,
+      waiting: [],
+    };
+    load.live = live;
     node.outputs.main!.connect(gain);
     gain.connect(this.rawAnalyser!);
     if (info.audioIn && node.inputs.main) input.connect(node.inputs.main);
@@ -560,45 +573,57 @@ export class AudioEngine {
     // render quanta, before it becomes current); a runaway node that is fading out must not mute its replacement.
     if (node.events.kitHealth)
       node.events.kitHealth.on(() => {
-        if (this.current?.node === node || this.incoming === node) this.onHealth();
+        if (this.current?.node === node || this.loading?.live === live) this.onHealth();
       });
-    this.attachProbes(node, info.probes);
-    const live: Live = { node, gain, artifact, info, ctx, master, input, sent };
-    // Wall time is not audio time: a newly resumed device may take longer to start rendering, and a host may hold
-    // its audio still for any length of time.
-    const rendered = ctx.currentTime + 256 / ctx.sampleRate;
-    const renderDeadline = performance.now() + 3000;
-    while (
-      ctx.state === 'running' &&
-      ctx.currentTime < rendered &&
-      serial === this.loadSerial &&
-      this.ctx === ctx
-    ) {
-      const late = performance.now() >= renderDeadline;
-      if (late && !hosted) {
-        if (this.incoming === node) this.incoming = null;
+    let deadline = performance.now() + 3000;
+    node.events.kitAssetAck?.on(data => {
+      const { chunks } = data as unknown as { chunks: number };
+      live.inFlight = Math.max(0, live.inFlight - chunks);
+      if (this.loading === load) deadline = performance.now() + 3000;
+      this.wakeTransfers(live);
+    });
+    this.sendAssets(live, info.assets ?? []);
+
+    // Channels can arrive in different blocks. Trigger held Samplers together
+    // after the first round, then let the silent processor render before the fade.
+    let rendered: { at: number; assets: LoadInfo['assets'] } | undefined;
+    for (;;) {
+      const wanted = this.loading === load && this.ctx === ctx;
+      if (wanted && !live.pending.size && !live.inFlight) {
+        if (!rendered || rendered.assets !== info.assets) {
+          node.events.kitStartSamplers?.emit({ value: 1 } as never);
+          rendered = { at: ctx.currentTime + 256 / ctx.sampleRate, assets: info.assets };
+          deadline = performance.now() + 3000;
+        }
+        if (ctx.state !== 'running' || ctx.currentTime >= rendered.at) break;
+      } else if (!live.inFlight) {
+        // Reads have their own deadline. A host can hold its audio still indefinitely.
+        deadline = performance.now() + 3000;
+      }
+      const late = performance.now() >= deadline;
+      if (!wanted || ctx.state !== 'running' || (late && !hosted)) {
+        if (this.loading === load) this.loading = null;
+        this.wakeTransfers(live);
+        if (info.audioIn && node.inputs.main) input.disconnect(node.inputs.main);
         node.dispose();
         gain.disconnect();
         this.stats.disposed++;
-        throw new Error('The audio device did not start rendering.');
+        if (wanted && ctx.state === 'running')
+          throw new Error('The audio device did not start rendering.');
+        return;
       }
       await wait(late ? 50 : 4);
     }
-    if (serial !== this.loadSerial || this.ctx !== ctx) {
-      if (this.incoming === node) this.incoming = null;
-      node.dispose();
-      this.stats.disposed++;
-      return;
-    }
+    this.attachProbes(node, info.probes);
     const now = ctx.currentTime,
       fade = this.options.crossfadeMs / 1000;
     gain.gain.setValueAtTime(0, now);
     gain.gain.linearRampToValueAtTime(1, now + fade);
     const previous = this.current;
     this.current = live;
-    this.incoming = null;
-    this.incomingSent = null;
-    this.loadingValues = null;
+    this.loading = null;
+    this.wakeTransfers(live);
+    if (previous) this.wakeTransfers(previous);
     // The node was made with the values the load began with; knobs may have moved since.
     for (const [name, value] of Object.entries(info.values))
       this.applyParam(live, name, value, !!info.stepped?.includes(name));
@@ -628,6 +653,7 @@ export class AudioEngine {
     const i = this.fading.indexOf(live);
     if (i < 0) return;
     this.fading.splice(i, 1);
+    this.wakeTransfers(live);
     try {
       live.node.outputs.main?.disconnect();
     } catch {
@@ -663,17 +689,16 @@ export class AudioEngine {
 
   /** Drop any pending load. Only a stopped patch can wait to resume on reopening. */
   unload(keepHash?: string) {
-    this.loadSerial++;
-    this.incoming = null;
-    this.incomingSent = null;
-    this.loadingValues = null;
+    this.loading = null;
     this.discardWaiting();
     if (!this.current) return;
     const live = this.current;
     this.current = null;
+    this.wakeTransfers(live);
     if (this.stopped) {
       // No fade needed. Never let a note for the next work reopen the stopped one.
-      if (live.artifact.hash === keepHash && !live.sent.size) this.stopped = { waiting: live };
+      if (live.artifact.hash === keepHash && !live.info.assets?.length)
+        this.stopped = { waiting: live };
       else this.fading.push(live);
       while (this.fading.length) this.retire(this.fading[0]!);
       this.applyTestSignal();
@@ -714,9 +739,10 @@ export class AudioEngine {
     }
     for (const live of Array.from(this.fading)) this.retire(live);
     if (this.current && !handOver) {
-      this.fading.push(this.current);
-      this.retire(this.current);
+      const live = this.current;
       this.current = null;
+      this.fading.push(live);
+      this.retire(live);
     }
     for (const { moduleUrl, wasmUrl } of this.urls.values()) {
       URL.revokeObjectURL(moduleUrl);
@@ -735,7 +761,7 @@ export class AudioEngine {
         this.applyParam(live, name, value, stepped);
       this.current.info.values[name] = value;
     }
-    if (this.loadingValues) this.loadingValues[name] = value;
+    if (this.loading) this.loading.info.values[name] = value;
   }
   private applyParam(live: Live, name: string, value: number, stepped: boolean) {
     const param = live.node.params[name];
@@ -754,10 +780,20 @@ export class AudioEngine {
 
   /** What the asset slots should hold now: anything that changed is decoded and sent, without recompiling. */
   setAssets(loads: AssetLoad[]) {
-    this.assetLoads = loads;
-    if (this.current) this.settling(this.sendAssets(this.current.node, this.current.sent));
-    if (this.incoming && this.incomingSent)
-      this.settling(this.sendAssets(this.incoming, this.incomingSent));
+    const update = (info: LoadInfo, live?: Live) => {
+      if (!info.assets) return;
+      const before = info.assets;
+      const next = updatedAssets(before, loads);
+      const changed = next.filter((slot, i) => slot !== before[i]);
+      if (!changed.length) return;
+      info.assets = next;
+      if (live) {
+        this.wakeTransfers(live);
+        this.sendAssets(live, changed);
+      }
+    };
+    if (this.current) update(this.current.info, this.current);
+    if (this.loading) update(this.loading.info, this.loading.live);
   }
 
   private settling(work: Promise<void>) {
@@ -771,102 +807,97 @@ export class AudioEngine {
     while (this.unsettled.size) await Promise.allSettled(this.unsettled);
   }
 
-  /**
-   * Send each asset slot of `node` what it should hold, if it does not already. A sound goes in chunks, at most
-   * ASSET_CHUNKS_IN_FLIGHT on their way at once (the processor says what arrived, kitAssetAck), so that no event's ring
-   * overflows, and no further than the slot's resident holds. A sound's two channels go side by side, chunk for chunk:
-   * their first chunks, which start the sound anew, arrive together.
-   */
-  private async sendAssets(node: Node, sent: Map<string, string>) {
-    const events = node.events as unknown as Record<string, { emit?: (p: unknown) => void }>;
-    const loads = this.assetLoads;
+  /** Read each sound once for both channels. A newer choice replaces only that pair's transfer. */
+  private sendAssets(live: Live, loads: AssetLoad[]) {
+    const events = live.node.events as unknown as Record<string, { emit?: (p: unknown) => void }>;
+    const used = () => this.current === live || this.loading?.live === live;
     for (let i = 0; i < loads.length; i++) {
       const load = loads[i]!;
-      // Superseded by newer loads: they are on their way, and the rest of these would send old contents.
-      if (!this.assetLoads.includes(load)) return;
       const next = loads[i + 1];
       const pair =
         load.kind === 'left' && next?.kind === 'right' && next.key === load.key
           ? [load, loads[++i]!]
           : [load];
-      const due = pair.filter(l => sent.get(l.event) !== l.key && events[l.event]?.emit);
+      const due = pair.filter(l => events[l.event]?.emit);
       if (!due.length) continue;
-      for (const l of due) sent.set(l.event, l.key);
-      // Pointed elsewhere while this was read or sent: the newer contents are on their way. Newer loads that keep these
-      // contents leave this send to finish them.
-      const current = (l: AssetLoad) => sent.get(l.event) === l.key;
-      try {
+      const current = () => used() && live.info.assets?.includes(load);
+      const send = async () => {
         if (load.kind === 'bytes') {
           const bytes = load.key ? await withDeadline(90_000, load.read).catch(() => null) : null;
-          if (current(load)) {
+          if (current()) {
             if (load.key) load.report?.(!!bytes);
             events[load.event]!.emit!(bytesPayload(bytes));
           }
-          continue;
+          return;
         }
-        const ctx = this.ctx;
-        const audio =
-          load.key && ctx ? await decodedAsset(load.key, load.read, ctx.sampleRate) : null;
-        if (load.key && due.some(current)) load.report?.(!!audio);
-        const streams = due.map(l => ({
-          load: l,
-          emit: events[l.event]!.emit!,
-          chunks: audioChunks(
-            audio ?? null,
-            l.kind as 'left' | 'right',
-            l.capacity ?? MIN_ASSET_FRAMES,
-          ),
-        }));
-        const flow = this.flowOf(node);
-        for (let k = 0; ; k++) {
-          const now = streams.filter(s => k < s.chunks.length && current(s.load));
-          if (!now.length) break;
-          if (!(await this.room(node, flow, now.length))) return;
-          for (const s of now) {
-            if (!current(s.load)) continue;
-            flow.inFlight++;
-            s.emit(s.chunks[k]);
-          }
+        const cancelled = new Promise<null>(resolve => live.pending.set(load, () => resolve(null)));
+        while (current() && live.reading >= SOUND_READS_AT_ONCE)
+          await new Promise<void>(resolve => live.waiting.push(resolve));
+        if (!current()) return;
+        live.reading++;
+        let audio;
+        try {
+          audio = load.key
+            ? await Promise.race([
+                decodedAsset(load.key, load.read, live.ctx.sampleRate),
+                cancelled,
+              ])
+            : null;
+        } finally {
+          live.reading--;
+          this.wakeTransfers(live);
         }
-      } catch (error) {
-        this.events.error?.(`Could not read an asset: ${(error as Error).message}`);
-      }
+        if (!current()) return;
+        if (load.key) load.report?.(!!audio);
+        const streams = due.map(l =>
+          streamAudio(audio ?? null, l.kind as 'left' | 'right', l.capacity ?? MIN_ASSET_FRAMES),
+        );
+        for (let first = true; current(); first = false) {
+          const chunks = streams.map(s => s.next());
+          if (chunks.every(c => c.done)) break;
+          // A processor receives only first chunks until it takes over. Check and
+          // reserve room in one turn, even when several transfers wake on one ack.
+          while (
+            current() &&
+            ((!first && this.loading?.live === live) ||
+              live.inFlight + due.length > ASSET_CHUNKS_IN_FLIGHT)
+          )
+            await new Promise<void>(resolve => live.waiting.push(resolve));
+          if (!current()) break;
+          chunks.forEach((chunk, index) => {
+            if (chunk.done) return;
+            live.inFlight++;
+            try {
+              events[due[index]!.event]!.emit!(chunk.value);
+            } catch (error) {
+              live.inFlight--;
+              throw error;
+            }
+          });
+          live.pending.delete(load);
+          // Give every other ready sound a turn before sending this one's next pair.
+          await Promise.resolve();
+        }
+      };
+      this.settling(
+        send().catch(error => {
+          live.pending.delete(load);
+          this.events.error?.(`Could not read an asset: ${(error as Error).message}`);
+        }),
+      );
     }
   }
 
-  /** For each processor: the chunks it has not yet said arrived, and the sends waiting for room. */
-  private flows = new WeakMap<Node, { inFlight: number; waiting: Array<() => void> }>();
-  private flowOf(node: Node) {
-    let flow = this.flows.get(node);
-    if (!flow) {
-      const made = { inFlight: 0, waiting: [] as Array<() => void> };
-      const events = node.events as unknown as Record<
-        string,
-        { on?: (handler: (p: { chunks: number }) => void) => () => void }
-      >;
-      events.kitAssetAck?.on?.(({ chunks }) => {
-        made.inFlight = Math.max(0, made.inFlight - chunks);
-        for (const wake of made.waiting.splice(0)) wake();
-      });
-      this.flows.set(node, made);
-      flow = made;
-    }
-    return flow;
-  }
-  /** Waits until the processor has room for `chunks` more: false once it no longer plays or is about to. */
-  private async room(
-    node: Node,
-    flow: { inFlight: number; waiting: Array<() => void> },
-    chunks: number,
-  ) {
-    const used = () => this.current?.node === node || this.incoming === node;
-    // A processor that does not run (its context is suspended, or a host holds its audio) says nothing until it does.
-    while (flow.inFlight + chunks > ASSET_CHUNKS_IN_FLIGHT && used())
-      await new Promise<void>(resolve => {
-        flow.waiting.push(resolve);
-        setTimeout(resolve, 250);
-      });
-    return used();
+  private wakeTransfers(live: Live) {
+    for (const [load, cancel] of live.pending)
+      if (
+        (this.current !== live && this.loading?.live !== live) ||
+        !live.info.assets?.includes(load)
+      ) {
+        live.pending.delete(load);
+        cancel();
+      }
+    for (const wake of live.waiting.splice(0)) wake();
   }
 
   /**
@@ -916,7 +947,7 @@ export class AudioEngine {
       }
     if (!previous.mute && output.mute) {
       // A continuous bad signal reported only its first sample while muting was off.
-      for (const node of new Set([this.current?.node, this.incoming]))
+      for (const node of new Set([this.current?.node, this.loading?.live?.node]))
         node?.events.kitCheckHealth?.emit({ value: 1 } as never);
     }
     if (previous.mute && !output.mute) {
@@ -1053,7 +1084,7 @@ export class AudioEngine {
       master.gain.setValueAtTime(0, ctx.currentTime);
     }
     for (const live of [this.current, ...this.fading]) this.silence(live?.node);
-    this.silence(this.incoming);
+    this.silence(this.loading?.live?.node);
     const { health } = this;
     if (health.is === 'muted') return;
     const now = performance.now();
@@ -1309,11 +1340,12 @@ export class AudioEngine {
     this.stopTestSignal();
     for (const live of Array.from(this.fading)) this.retire(live);
     if (this.current) {
-      this.fading.push(this.current);
-      this.retire(this.current);
+      const live = this.current;
       this.current = null;
+      this.fading.push(live);
+      this.retire(live);
     }
-    this.incoming = null;
+    this.loading = null;
     for (const { moduleUrl, wasmUrl } of this.urls.values()) {
       URL.revokeObjectURL(moduleUrl);
       URL.revokeObjectURL(wasmUrl);
