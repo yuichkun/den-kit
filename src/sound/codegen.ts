@@ -191,6 +191,8 @@ export function generate(
   const def = (id: NodeId) => catalog.get(node(id).type);
   const kind = (id: NodeId) => def(id).kind;
   const live = (id: NodeId) => analysis.live.has(id);
+  const reads = (id: NodeId, port: PortId) =>
+    live(id) || (port === 'done' && flat.soloDone?.has(id));
   const outNode = Object.values(doc.nodes).find(n => n.type === 'kit.out' && live(n.id));
   const probeNodes = Object.values(doc.nodes)
     .filter(n => (n.type === 'ui.scope' || n.type === 'ui.meter') && live(n.id))
@@ -209,7 +211,7 @@ export function generate(
   const voiceInNode = Object.values(doc.nodes).find(n => n.type === 'kit.voiceIn' && live(n.id));
   const mixes = analysis.order.post
     .concat(analysis.order.pre)
-    .filter(id => kind(id) === 'voiceMix' && live(id))
+    .filter(id => kind(id) === 'voiceMix' && reads(id, 'done'))
     .sort();
   const mode = voiceInNode?.config.mode === 'mono' ? 'mono' : 'poly';
   const fade = voiceInNode?.config.fade !== false;
@@ -267,7 +269,7 @@ export function generate(
     return m;
   };
   for (const edge of Object.values(doc.edges)) {
-    if (!live(edge.to.node) || !live(edge.from.node)) continue;
+    if (!reads(edge.to.node, edge.to.port) || !live(edge.from.node)) continue;
     const targetDef = def(edge.to.node);
     const consumerVoice = scopeOf(edge.to.node) === 'voice' || targetDef.kind === 'voiceMix';
     const sourceGlobal =
@@ -801,7 +803,8 @@ export function generate(
             for (const m of mixes) {
               const mixNode = node(m);
               const [inPort, donePort] = catalog.inputs(mixNode);
-              const hasIn = edgesInto(doc, m, 'in').some(e => live(e.from.node));
+              // A mix retained only for done must not affect the fade on a retrigger.
+              const hasIn = reads(m, 'in') && edgesInto(doc, m, 'in').some(e => live(e.from.node));
               w.push(`at('${m}'); // Voice Mix: sum active voices`);
               if (hasIn) {
                 const input = materializeInput(

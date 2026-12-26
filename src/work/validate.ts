@@ -31,7 +31,7 @@ export function validate(
   options: FlattenOptions = {},
 ): Validation {
   const flat = flatten(doc, catalog, options);
-  const { issues, analysis } = validateGraph(flat.doc, catalog);
+  const { issues, analysis } = validateGraph(flat, catalog);
   // How big a patch may be is a matter of weight (what it expands into), not of how many boxes are drawn.
   const cost = estimateCost(flat.doc, catalog, analysis, flat.origin);
   const weight = weightIssues(doc, cost);
@@ -97,7 +97,7 @@ function nearAsset(path: string, doc: PatchDocument): string {
 }
 
 function validateGraph(
-  doc: PatchDocument,
+  { doc, soloDone }: Flattened,
   catalog: Catalog,
 ): { issues: Issue[]; analysis: Analysis } {
   const issues: Issue[] = [];
@@ -224,7 +224,7 @@ function validateGraph(
     drivers.set(key, edge.from);
   }
 
-  const analysis = analyze(doc, catalog);
+  const analysis = analyze(doc, catalog, soloDone?.values());
   issues.push(...analysis.issues);
 
   const outs = nodes.filter(n => n.type === 'kit.out');
@@ -244,9 +244,8 @@ function validateGraph(
       });
   const mixes = nodes.filter(n => n.type === 'kit.voiceMix');
   // Live Voice Mix modules share one voice lifetime.
-  const explicitDone = mixes.some(
-    mix => analysis.live.has(mix.id) && drivers.has(`${mix.id}.done`),
-  );
+  const explicitDone =
+    soloDone?.size || mixes.some(mix => analysis.live.has(mix.id) && drivers.has(`${mix.id}.done`));
   for (const mix of mixes) {
     if (!Object.values(doc.edges).some(e => e.to.node === mix.id && e.to.port === 'in'))
       issues.push({
