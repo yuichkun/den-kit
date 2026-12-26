@@ -120,6 +120,7 @@ const LANE_INK = 'var(--text-on-lane)';
 const LEAD_INK = 'var(--text-on-accent)';
 
 type AgentStatus = AgentLane['status'];
+type ToolCall = Extract<LlmInbound, { t: 'tool.call' }>;
 interface Agent {
   /** "request" for the AI the person asked; a sub-agent: the runtime's id for it. */
   id: string;
@@ -457,6 +458,7 @@ export class LlmController {
   }
 
   dispose() {
+    if (this.turn) this.turn.stopping = true;
     for (const stop of this.stopWatching) stop();
     for (const c of this.compilers.values()) c.dispose();
     this.compilers.clear();
@@ -716,6 +718,8 @@ export class LlmController {
       myParts: () => this.session.myParts.value,
       land: (intents, label, seen, reread) => this.land(turn, agent, intents, label, seen, reread),
       compile: async (generated, doc) => {
+        const blocked = this.editBlocked(turn, agent);
+        if (blocked) return { ok: false, message: blocked, issues: [] };
         try {
           const artifact = await this.compilerFor(agent).compile(
             generated,
@@ -798,6 +802,12 @@ export class LlmController {
     };
   }
 
+  private editBlocked(turn: Turn, agent: Agent): string | null {
+    if (this.turn !== turn || turn.stopping || agent.status !== 'working')
+      return 'This request was stopped.';
+    return this.session.loadEpoch.value !== turn.epoch ? 'A different patch was loaded.' : null;
+  }
+
   private land(
     turn: Turn,
     agent: Agent,
@@ -806,10 +816,8 @@ export class LlmController {
     seen: ReadAt,
     reread?: (keys: ChangeKey[]) => string,
   ): { ok: true } | { ok: false; message: string; conflict?: true } {
-    if (this.turn !== turn || turn.stopping || agent.status !== 'working')
-      return { ok: false, message: 'This request was stopped.' };
-    if (this.session.loadEpoch.value !== turn.epoch)
-      return { ok: false, message: 'A different patch was loaded.' };
+    const blocked = this.editBlocked(turn, agent);
+    if (blocked) return { ok: false, message: blocked };
     const before = this.session.doc.value;
     const r = this.session.commit(intents, {
       author: {
@@ -991,7 +999,7 @@ export class LlmController {
           return;
         }
         const agent = m.agent ? this.subAgent(turn, m.agent) : turn.lead;
-        void this.toolCall(turn, agent, m.callId, m.tool, m.args);
+        void this.toolCall(turn, agent, m);
       }
       return;
     }
@@ -1057,10 +1065,11 @@ export class LlmController {
     });
   }
 
-  private async toolCall(turn: Turn, agent: Agent, callId: string, tool: string, args: unknown) {
+  private async toolCall(turn: Turn, agent: Agent, call: ToolCall) {
+    const { callId } = call;
     let pending = agent.calls.get(callId);
     if (!pending) {
-      pending = this.runTool(turn, agent, callId, tool, args);
+      pending = this.runTool(turn, agent, call);
       agent.calls.set(callId, pending);
     }
     let output = await pending;
@@ -1074,13 +1083,8 @@ export class LlmController {
     if (this.turn === turn) this.bridge.toolResult(turn.id, callId, output);
   }
 
-  private async runTool(
-    turn: Turn,
-    agent: Agent,
-    callId: string,
-    tool: string,
-    args: unknown,
-  ): Promise<ToolOutput> {
+  private async runTool(turn: Turn, agent: Agent, call: ToolCall): Promise<ToolOutput> {
+    const { callId, tool, args, deadline } = call;
     agent.tools++;
     const activity = TOOL_ACTIVITY[tool] ?? 'working…';
     agent.activeTools.set(callId, activity);
@@ -1092,7 +1096,7 @@ export class LlmController {
       tool,
       sub: agent !== turn.lead,
     });
-    const output = await agent.ws.call(tool, args);
+    const output = await agent.ws.call(tool, args, deadline);
     agent.activeTools.delete(callId);
     this.requests.tell({ kind: 'tool.done', request: turn.id, call: callId, ok: output.success });
     if (this.turn !== turn) return output;

@@ -9,6 +9,7 @@ import type {
   RuntimeStatus,
   ConversationLine,
   LlmEvent,
+  LlmInbound,
   ToolOutput,
 } from '../src/host/ai.ts';
 import {
@@ -100,11 +101,7 @@ export type ServerMessage =
   | { t: 'status'; id?: string; status: BridgeStatus }
   /** `agent`: the sub-agent the event is about (none: the request's own AI). */
   | { t: 'llm.event'; id: string; event: LlmEvent; agent?: string }
-  /**
-   * Run a kit_* tool for request `id` and answer with `tool.result` (the same callId may arrive again after a
-   * reconnect). `agent`: the sub-agent that called it (none: the request's own AI).
-   */
-  | { t: 'tool.call'; id: string; callId: string; tool: string; args: unknown; agent?: string }
+  | Extract<LlmInbound, { t: 'tool.call' }>
   /** A conversation's lines (null: it could not be read). */
   | { t: 'access'; id: string; info: AccessInfo }
   | { t: 'conversation'; id: string; lines: ConversationLine[] | null }
