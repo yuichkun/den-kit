@@ -440,7 +440,7 @@ function keys(e: KeyboardEvent) {
     field.value === field.dataset.committed;
   // Esc in an inspector field hands the keys back to the view (no reaching for the mouse).
   if (
-    field instanceof HTMLInputElement &&
+    (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) &&
     e.key === 'Escape' &&
     !composing(e) &&
     field.closest('[data-testid=plugin-inspector], [data-testid=inspector]')

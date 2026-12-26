@@ -79,8 +79,16 @@ describe('typing with an input method', () => {
     await page.keyboard.press('Escape');
     assert.ok(await name.evaluate(el => el === document.activeElement));
     await confirm(cdp, '文字');
+    assert.equal(await name.inputValue(), 'Lead 文字');
     await page.keyboard.press('Escape');
+    assert.equal(await name.inputValue(), '');
     assert.ok(await name.evaluate(el => el !== document.activeElement));
+    assert.ok(await kit(page, k => !k.doc.value.ui.elements[k.selection.value[0]].name));
+    await name.click();
+    await page.keyboard.type('Lead ');
+    await compose(cdp, 'もじ');
+    await confirm(cdp, '文字');
+    await page.keyboard.press('Enter');
     assert.ok(
       await kit(page, k =>
         Object.values<any>(k.doc.value.ui.elements).some((e: any) => e.name === 'Lead 文字'),
