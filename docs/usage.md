@@ -237,6 +237,11 @@ When a thick cable feeds another stacked module or Splay's **In**, select both e
 to make a part. If you select just one end, den-kit names the two modules and keeps
 the patch as it is so the copies stay separate.
 
+If unpacking a part would separate copies that it mixes together, den-kit keeps
+the part and names both ends of the cable. To keep the mix, put a single **Gain**
+set to 1 on that cable, then unpack. For gates, route the cable through a ×1 part
+with its gate input wired directly to its gate output.
+
 With the sticky note or text tool, click an unsent note or text to edit it, or drag it to move it.
 `Enter` saves the words and `Esc` cancels a correction. While sketching, `⌘Z` takes back the
 last change to the sketch, `Esc` puts the pen down, and the keys that edit the patch or the

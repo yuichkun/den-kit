@@ -419,6 +419,7 @@ class Draft {
   readonly ops: ResolvedOp[] = [];
   // Successive removals leave references to the other files unchanged.
   removalUses?: Map<string, string[]>;
+  unpackedFrom?: Map<NodeId, NodeId>;
   readonly catalog: Catalog;
   constructor(base: PatchDocument, catalog: Catalog) {
     this.catalog = catalog;
@@ -438,6 +439,7 @@ class Draft {
   }
   apply(op: ResolvedOp) {
     if (op.op !== 'setFile' || op.to !== undefined) this.removalUses = undefined;
+    if (op.op === 'removeNode') this.unpackedFrom?.delete(op.node.id);
     applyResolved(this.doc, op);
     this.ops.push(op);
     // A face belongs to one use. Release it on removal (including unpack),

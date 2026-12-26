@@ -48,6 +48,8 @@ import { cutText } from './text.ts';
 export interface PartDraft {
   doc: PatchDocument;
   readonly catalog: Catalog;
+  /** If unpacking several parts fails, report ids from the patch that stays on screen. */
+  unpackedFrom?: Map<NodeId, NodeId>;
   apply(op: ResolvedOp): void;
 }
 
@@ -148,6 +150,15 @@ function autoName(doc: PatchDocument, catalog: Catalog, ids: readonly NodeId[]):
   return cutText(name, 48) || 'Part';
 }
 
+/** A direct cable carries separate copies here. A single part combines them at its boundary. */
+function carriesSeparateCopies({ doc, catalog }: PartDraft, from: PortRef, to: PortRef) {
+  const target = doc.nodes[to.node];
+  return (
+    copiesOf(catalog, doc.nodes[from.node]) > 1 &&
+    (copiesOf(catalog, target) > 1 || (target?.type === 'kit.splay' && to.port === 'in'))
+  );
+}
+
 /**
  * Make a part from modules (in the main patch or inside a part): they move
  * inside it, cables across the edge become its inputs and outputs, their main
@@ -204,18 +215,13 @@ export function makePart(
     .sort(byId);
   const incoming = scoped.filter(e => !inside.has(e.from.node) && inside.has(e.to.node));
   const outgoing = scoped.filter(e => inside.has(e.from.node) && !inside.has(e.to.node));
-  for (const { from, to } of [...incoming, ...outgoing]) {
-    const target = doc().nodes[to.node]!;
-    if (
-      copiesOf(catalog, doc().nodes[from.node]) > 1 &&
-      (copiesOf(catalog, target) > 1 || (target.type === 'kit.splay' && to.port === 'in'))
-    )
+  for (const { from, to } of [...incoming, ...outgoing])
+    if (carriesSeparateCopies(draft, from, to))
       fail(
         'stacked',
         `Select both ${from.node} and ${to.node} to keep their cable's copies separate when making a part.`,
         `Select both ${from.node} and ${to.node}, then make the part.`,
       );
-  }
   const groups = <K>(edges: PatchEdge[], key: (e: PatchEdge) => K) => {
     const m = new Map<K, PatchEdge[]>();
     for (const e of edges) (m.get(key(e)) ?? m.set(key(e), []).get(key(e))!).push(e);
@@ -425,24 +431,37 @@ export function unpackPart(draft: PartDraft, intent: { node: NodeId }, created: 
     .sort(byId);
   // The cables the modules will have once outside, worked out before anything changes.
   const wanted: Array<{ from: PortRef; to: PortRef }> = [];
-  const map = (r: PortRef) => ({ node: rename.get(r.node)!, port: r.port });
+  const map = (r: PortRef) => ({ node: rename.get(r.node) ?? r.node, port: r.port });
+  const reconnect = (from: PortRef, to: PortRef) => {
+    // Only a cable with at least one end outside loses a mix. Check before assigning fresh ids.
+    const crosses = !rename.has(from.node) || !rename.has(to.node);
+    if (crosses && carriesSeparateCopies(draft, from, to)) {
+      const original = (id: NodeId) => draft.unpackedFrom?.get(id) ?? id;
+      const endpoint = (r: PortRef) => portKey({ node: original(r.node), port: r.port });
+      const gate = draft.catalog.output(doc().nodes[from.node]!, from.port)?.type === 'gate';
+      const how = gate
+        ? 'First run the cable through a ×1 part with its gate input wired to its output.'
+        : 'To keep the mix, put a ×1 Gain set to 1 on this cable first.';
+      fail(
+        'stacked',
+        `Unpacking ${original(use.id)} would separate the copies from ${endpoint(from)} to ${endpoint(to)}. ${how}`,
+      );
+    }
+    wanted.push({ from: map(from), to: map(to) });
+  };
   const portOf = (id: NodeId) =>
     def.inputs.find(p => p.node === id)?.id ?? def.outputs.find(p => p.node === id)?.id;
   for (const e of inner) {
     const from = doc().nodes[e.from.node]!,
       to = doc().nodes[e.to.node]!;
-    const sources: PortRef[] =
-      from.type === 'kit.partIn'
-        ? [driverOf(portOf(from.id) ?? '')].filter((r): r is PortRef => !!r)
-        : [map(e.from)];
-    const targets: PortRef[] =
-      to.type === 'kit.partOut' ? targetsOf(portOf(to.id) ?? '') : [map(e.to)];
-    for (const s of sources) for (const t of targets) wanted.push({ from: s, to: t });
+    const source = from.type === 'kit.partIn' ? driverOf(portOf(from.id) ?? '') : e.from;
+    if (!source) continue;
+    const targets = to.type === 'kit.partOut' ? targetsOf(portOf(to.id) ?? '') : [e.to];
+    for (const target of targets) reconnect(source, target);
   }
   for (const p of def.params) {
     const d = driverOf(p.id);
-    if (d && rename.has(p.node))
-      wanted.push({ from: d, to: { node: rename.get(p.node)!, port: p.port } });
+    if (d && rename.has(p.node)) reconnect(d, p);
   }
   for (const e of outer) draft.apply({ op: 'removeEdge', edge: doc().edges[e.id]! });
   if (shared) {
@@ -457,6 +476,7 @@ export function unpackPart(draft: PartDraft, intent: { node: NodeId }, created: 
       if (use.inside !== undefined) copy.inside = use.inside;
       else delete copy.inside;
       draft.apply({ op: 'addNode', node: copy });
+      (draft.unpackedFrom ??= new Map()).set(copy.id, n.id);
     }
   } else {
     for (const e of inner)
