@@ -50,6 +50,8 @@ export const WAIT = {
   accountMs: 3000,
   /** A request to the account service is given up when it has had no answer for this long. */
   requestMs: 15_000,
+  /** Leave the host time to sign out even if a batch or consent request does not finish. */
+  signOutMs: 60_000,
   /** After a request that failed, the next is made this much later: twice as long after each failure, up to the longest. */
   retryMs: 60_000,
   longestRetryMs: 30 * 60_000,
@@ -172,13 +174,14 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   /** The account's answer is to be read. */
   let unread = false;
   /**
-   * Goes up when the person is seen to sign in or out: `exchange` ignores what the account service
-   * answers to a request they made before that, as it is not about who is signed in now.
+   * Replaced at a sign-in or sign-out so a reply for an earlier session is ignored. If the session
+   * expires with an edit pending, the person may still press Sign out and needs to know it was lost.
    */
-  let session = 0;
+  let session = { unsaved: false };
   /** Installs the receiver has deleted since den-kit opened. */
   const forgotten = new Set<string>();
   let clearing: Promise<void> = Promise.resolve();
+  let syncing: Promise<void> | null = null;
   let tending: Promise<void> | null = null;
   let retry: (() => void) | null = null;
   let tries = 0;
@@ -281,14 +284,14 @@ export function pageConsent(parts: ConsentParts): PageConsent {
 
   /** The person is seen to be signed in. Their account's answer is read again each time: it may have changed elsewhere. */
   function seenIn() {
-    if (!kept.account) session++;
+    if (!kept.account) session = { unsaved: false };
     unread = true;
     void change(signedIn(kept));
   }
 
   /** The person is seen to be signed out: there is no account whose answer is to be read. */
   function seenOut() {
-    session++;
+    session = { unsaved: session.unsaved || kept.account?.is === 'unsent' };
     unread = false;
     void change(signedOut(kept, env));
   }
@@ -334,6 +337,25 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     }
   }
 
+  /** A sign-out joins the same read and write as a retry, without waiting for unrelated deletions. */
+  function sync(account: Account): Promise<void> {
+    if (syncing) return syncing;
+    const asked = session;
+    syncing = (async () => {
+      try {
+        // Turning usage data off also deletes records. Let any batch on its way finish first.
+        await clearing;
+        if (asked !== session) return;
+        if (unread || kept.account?.is === 'unsent') await exchange(account);
+        if (asked === session && kept.account?.is === 'unsent')
+          await exchange(account, kept.account.answer);
+      } finally {
+        syncing = null;
+      }
+    })();
+    return syncing;
+  }
+
   /** Has the receiver delete everything an install sent. */
   async function forget(account: Account, install: string) {
     const response = await account.fetch('/v1/usage/forget', {
@@ -351,6 +373,13 @@ export function pageConsent(parts: ConsentParts): PageConsent {
 
   const toForget = () => kept.forgetting.filter(install => !forgotten.has(install));
 
+  /** A second switch can change while the first is still being sent. Give the latest answer a turn too. */
+  async function beforeSignOut(account: Account) {
+    const asked = session;
+    if (syncing) await syncing.catch(() => undefined);
+    if (asked === session && kept.account?.is === 'unsent') await sync(account);
+  }
+
   /**
    * Does what is owed to the account service: reading the account's answer, giving it the one given here, and
    * having deleted what the person asked to be. What fails is tried again later, and the next time den-kit opens.
@@ -365,12 +394,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     if (!unread && kept.account?.is !== 'unsent' && !toForget().length) return;
     tending = (async () => {
       try {
-        // A deletion is asked for once no request with records is on its way.
+        await sync(base);
         await clearing;
-        const asked = session;
-        if (unread || kept.account?.is === 'unsent') await exchange(base);
-        if (asked === session && kept.account?.is === 'unsent')
-          await exchange(base, kept.account.answer);
         for (const install of toForget()) await forget(base, install);
         tries = 0;
       } catch {
@@ -458,8 +483,9 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       const once = { now, uuid: () => (install ??= uuid()) };
       // The storage has the answer before anything follows from it. When the host cannot keep it, this
       // rejects and the answer before stays in force.
+      const basis = kept.account;
       await write(answered(kept, given, once));
-      void change(answered(kept, given, once));
+      void change(answered(kept, given, once, basis));
       tend(true);
     },
     async told() {
@@ -525,8 +551,16 @@ export function pageConsent(parts: ConsentParts): PageConsent {
         },
         signIn: returnTo => base.signIn(returnTo),
         async signOut() {
+          // Include a change still being saved by Settings. A storage or service failure must not trap
+          // the person in their account.
+          await loaded.catch(() => undefined);
+          await written.catch(() => undefined);
+          if (kept.account?.is === 'unsent')
+            await Promise.race([beforeSignOut(base), sleep(WAIT.signOutMs)]).catch(() => undefined);
           await base.signOut();
+          const unsaved = kept.account?.is === 'unsent' || session.unsaved;
           seen(false);
+          if (unsaved) return 'data-unsaved';
         },
         fetch: (path, init) => base.fetch(path, init),
         shareUrl: id => base.shareUrl(id),

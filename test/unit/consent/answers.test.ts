@@ -198,6 +198,15 @@ describe('with an account', () => {
     reread(merged);
   });
 
+  it('keeps a no read from the account while the local switch change was being saved', () => {
+    const e = env();
+    const before = accountSays(signedIn(nothingKept()), yes, e, 1);
+    const there = accountSays(before, no, e, 2);
+    const here = answered(there, { usage: true, crashes: false }, e, before.account);
+    expect(here.account).toEqual({ is: 'unsent', answer: no, updatedAt: 2 });
+    expect(here.install).toBeNull();
+  });
+
   it('does not use an undated pending yes to override an account no', () => {
     const e = env();
     const saved = answered(signedIn(nothingKept()), yes, e);

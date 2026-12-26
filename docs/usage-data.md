@@ -190,6 +190,11 @@ answer given here becomes the account's. Turning usage data off while signed in 
 receiver to delete what every app and browser linked to the account sent, and an account's no
 at sign-in has what this one sent before deleted as well.
 
+If a change cannot reach the account, den-kit tries again. When the account has changed
+too, each kind turned off in either place stays off. Before signing out, den-kit tries to
+send any pending change. If it cannot confirm the change, Settings says so. Sign in again
+and check **Settings** → **Data** to make sure the other devices follow your choice.
+
 After sign-out or when the sign-in expires, this app or browser uses its own answer again.
 Anything it learned was turned off on the account, even on another device, stays off here.
 Turning it on for the account alone does not turn it back on here after sign-out. If usage

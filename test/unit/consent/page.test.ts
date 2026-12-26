@@ -610,6 +610,83 @@ describe('with an account', () => {
     expect(api.state.consent).toEqual(answer(true, true));
   });
 
+  it('retries an opt-out before sign-out without waiting for the next scheduled retry', async () => {
+    const { open, api, time } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent, account } = open();
+    await consent.state();
+    api.state.answer = request => (request.method === 'PUT' ? api.json(503, {}) : null);
+    await consent.set({ usage: false, crashes: false });
+    await time.advance(5000);
+    expect(api.state.consent).toEqual(answer(true, true));
+    api.state.answer = null;
+    expect(await account.signOut()).toBeUndefined();
+    expect(api.state.consent).toEqual(answer(false, false));
+    expect(api.state.signedIn).toBe(false);
+    await time.advance(WAIT.retryMs);
+    expect(api.to('/v1/consent', 'PUT')).toHaveLength(2);
+  });
+
+  it('lets a batch finish and sends the pending no once before signing out', async () => {
+    const { open, api, time } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent, account } = open();
+    await consent.state();
+    api.state.answer = request =>
+      request.path === '/v1/usage/batch'
+        ? new Promise<null>(resolve => void time.later(() => resolve(null), 8000))
+        : null;
+    const run = await consent.run();
+    consent.record(run!.id, record(0));
+    await time.advance(SEND.afterMs + 500);
+    await consent.set({ usage: false, crashes: false });
+    await time.advance(3000);
+    const out = account.signOut();
+    await settle();
+    expect(api.state.signedIn).toBe(true);
+    await time.advance(5000);
+    expect(await out).toBeUndefined();
+    expect(api.state.signedIn).toBe(false);
+    expect(api.state.consent).toEqual(answer(false, false));
+    expect(api.to('/v1/consent', 'PUT')).toHaveLength(1);
+  });
+
+  it('reports an unconfirmed change without blocking sign-out or sending it to the next account', async () => {
+    const { open, api, time } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent, account } = open();
+    await consent.state();
+    api.state.answer = request => (request.method === 'PUT' ? api.json(503, {}) : null);
+    await consent.set({ usage: false, crashes: false });
+    await settle();
+    expect(await account.signOut()).toBe('data-unsaved');
+    expect(api.state.signedIn).toBe(false);
+    api.state.answer = null;
+    api.state.signedIn = true;
+    await account.state();
+    await time.advance(WAIT.retryMs);
+    expect(api.state.consent).toEqual(answer(true, true));
+  });
+
+  it('still reports an unsaved edit when the session expires just before sign-out', async () => {
+    const { open, api } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent, account } = open();
+    await consent.state();
+    api.state.signedIn = false;
+    await consent.set({ usage: false, crashes: false });
+    await settle();
+    expect(await account.signOut()).toBe('data-unsaved');
+    api.state.signedIn = true;
+    await account.state();
+    await settle();
+    expect(await account.signOut()).toBeUndefined();
+  });
+
   it('goes on under a new install ID after a sign-out, and still sends what waited from before', async () => {
     const { open, api, time } = device();
     api.state.signedIn = true;
@@ -721,6 +798,26 @@ describe('with an account', () => {
     return (status: number, body: unknown) => give(api.json(status, body));
   }
 
+  it('sends the second switch before sign-out even when the first write is still in flight', async () => {
+    const { open, api } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent, account } = open();
+    await consent.state();
+    const reply = hold(api, 'PUT');
+    await consent.set({ usage: true, crashes: false });
+    await settle();
+    await consent.set({ usage: false, crashes: false });
+    const out = account.signOut();
+    await settle();
+    expect(api.state.signedIn).toBe(true);
+    api.state.consent = answer(true, false);
+    reply(200, { consent: { ...api.state.consent, updated_at: 1 } });
+    expect(await out).toBeUndefined();
+    expect(api.state.consent).toEqual(answer(false, false));
+    expect(api.to('/v1/consent', 'PUT')).toHaveLength(2);
+  });
+
   it('does not follow an answer of the account that comes after the person signed out', async () => {
     const { open, api, time, kept } = device();
     const { consent, account, crashes } = open();
@@ -772,7 +869,7 @@ describe('with an account', () => {
   });
 
   it('does not take what the account service says of an earlier session as a sign-out', async () => {
-    const { open, api, kept } = device();
+    const { open, api, kept, time } = device();
     const { consent, account } = open();
     await consent.set(yes);
     api.state.signedIn = true;
@@ -782,7 +879,10 @@ describe('with an account', () => {
     const give = hold(api, 'PUT');
     await consent.set({ usage: true, crashes: false });
     await settle();
-    await account.signOut();
+    const out = account.signOut();
+    await settle();
+    await time.advance(WAIT.signOutMs);
+    expect(await out).toBe('data-unsaved');
     await settle();
     api.state.signedIn = true;
     await account.state();

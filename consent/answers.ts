@@ -235,9 +235,21 @@ const forgetSent = (kept: Kept): Kept =>
  * account's answer; a change in Settings then leaves the device's own answer as it is, except that what the
  * person turns off is off there too. Turning usage data off has everything this device sent deleted.
  */
-export function answered(kept: Kept, choice: DataChoice, env: Env): Kept {
+export function answered(kept: Kept, choice: DataChoice, env: Env, basis = kept.account): Kept {
   const first = !inForce(kept);
-  const given: Answer = { usage: choice.usage, crashes: choice.crashes, version: CONSENT_VERSION };
+  let given: Answer = { usage: choice.usage, crashes: choice.crashes, version: CONSENT_VERSION };
+  // A read can finish while the choice is being saved. Honor a concurrent no, except when the
+  // service has just confirmed our own previous edit.
+  const current = kept.account;
+  if (
+    current &&
+    current.is !== 'unknown' &&
+    basis &&
+    (basis.is === 'unknown' ||
+      (basis.updatedAt !== current.updatedAt &&
+        !(basis.is === 'unsent' && sameAnswer(basis.answer, current.answer))))
+  )
+    given = both(given, current.answer);
   const device = !kept.account || first ? given : keepOff(kept.device, given);
   const next = settle(
     {
