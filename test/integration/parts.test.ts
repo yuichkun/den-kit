@@ -176,3 +176,43 @@ describe('parts sound like the modules they were made from', () => {
     expect(g.source.match(/instantiate\(tone1_box1Box, /g)).toHaveLength(2);
   });
 });
+
+describe('unpacking keeps the mix of copies', () => {
+  const tone = (osc: number, filter: number) =>
+    apply(
+      starter('bass', catalog),
+      { op: 'makePart', ids: ['filter1'], name: 'Tone' },
+      { op: 'setCount', node: 'osc1', count: osc },
+      { op: 'setCount', node: 'filter1', count: filter },
+    );
+  const unpack: Intent = { op: 'unpackPart', node: 'tone1' };
+
+  it.each([
+    [1, 1],
+    [1, 4],
+    [4, 1],
+  ])('sounds identical from ×%i to ×%i', async (osc, filter) => {
+    const doc = tone(osc, filter);
+    const before = await render(doc);
+    expect(peak(before)).toBeGreaterThan(0.001);
+    expect(difference(before, await render(apply(doc, unpack)))).toBe(0);
+  });
+
+  it('a single Gain at unity preserves the mix when unpacking between stacks', async () => {
+    const doc = tone(4, 4);
+    expect(() => apply(doc, unpack)).toThrow(/×1 Gain/);
+    const safe = apply(
+      doc,
+      { op: 'addNode', node: { id: 'unity', type: 'kit.gain' } },
+      { op: 'connect', from: { node: 'osc1', port: 'out' }, to: { node: 'unity', port: 'in' } },
+      {
+        op: 'connect',
+        from: { node: 'unity', port: 'out' },
+        to: { node: 'tone1', port: 'input' },
+        replace: true,
+      },
+      unpack,
+    );
+    expect(difference(await render(doc), await render(safe))).toBe(0);
+  });
+});
