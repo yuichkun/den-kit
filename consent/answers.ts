@@ -33,7 +33,12 @@ export type OfAccount =
   /** Not read yet, or the account has no answer to the question den-kit asks now. */
   | { is: 'unknown' }
   /** As the service has it, or an edit of that answer still to send. Only the service dates an answer. */
-  | { is: 'read' | 'unsent'; answer: Answer; updatedAt: number | null };
+  | ({
+      answer: Answer;
+      updatedAt: number | null;
+      /** The service had no answer and this device supplied its own. */
+      fromDevice?: true;
+    } & ({ is: 'read' } | { is: 'unsent'; attempt?: { id: string; answer: Answer } }));
 
 /** The install whose records a device sends. */
 export interface Install {
@@ -65,7 +70,7 @@ export interface Kept {
   forgetting: string[];
   /** What the account's answer turned on here that the person has not been told of. */
   untold: DataKind[];
-  /** The person has not yet seen that a session ended with a change still to send. */
+  /** The person has not yet seen that the account could not confirm a change. */
   unconfirmed: boolean;
   /** The record names the receiver has stopped; `*` when it has stopped all. */
   off: string[] | '*';
@@ -114,9 +119,19 @@ export function readAnswer(value: unknown): Answer | null {
 function readOfAccount(value: unknown): OfAccount | null {
   if (!isObject(value)) return null;
   const answer = readAnswer(value.answer);
-  if ((value.is === 'read' || value.is === 'unsent') && answer)
-    return { is: value.is, answer, updatedAt: isCount(value.updatedAt) ? value.updatedAt : null };
-  return { is: 'unknown' };
+  if (!answer || (value.is !== 'read' && value.is !== 'unsent')) return { is: 'unknown' };
+  const account: OfAccount = {
+    is: value.is,
+    answer,
+    updatedAt: isCount(value.updatedAt) ? value.updatedAt : null,
+    ...(value.fromDevice === true && { fromDevice: true }),
+  };
+  if (account.is === 'unsent' && isObject(value.attempt)) {
+    const id = value.attempt.id;
+    const sent = readAnswer(value.attempt.answer);
+    if (typeof id === 'string' && UUID.test(id) && sent) account.attempt = { id, answer: sent };
+  }
+  return account;
 }
 
 function readInstall(value: unknown): Install | null {
@@ -241,25 +256,32 @@ const forgetSent = (kept: Kept): Kept =>
  * account's answer; a change in Settings then leaves the device's own answer as it is, except that what the
  * person turns off is off there too. Turning usage data off has everything this device sent deleted.
  */
-export function answered(kept: Kept, choice: DataChoice, env: Env, basis = kept.account): Kept {
-  const first = !inForce(kept);
+export function answered(kept: Kept, choice: DataChoice, env: Env, before = kept): Kept {
+  const basis = before.account;
+  const previous = inForce(before);
   let given: Answer = { usage: choice.usage, crashes: choice.crashes, version: CONSENT_VERSION };
-  // A sign-in or read can finish while the choice is being saved. Honor a newly learned no,
-  // except when the service has just confirmed our own previous edit.
+  // The account can be read and the session end within one save. Its no survives on
+  // the device even when the account itself is gone. Preserve any such new no.
+  if (before.device && kept.device)
+    for (const kind of DATA_KINDS)
+      if (before.device[kind] && !kept.device[kind]) given[kind] = false;
+  // A sign-in or read can finish while the choice is being saved. Honor a newly learned no.
+  // The initial copy of the device answer is ours. accountHas also keeps our exact answer
+  // object. A different device can give the same values, but not that same object.
   const current = kept.account;
+  const local = current && current.is !== 'unknown' && current.fromDevice;
   if (
     current &&
     current.is !== 'unknown' &&
+    !local &&
     (!basis ||
       basis.is === 'unknown' ||
-      (basis.updatedAt !== current.updatedAt &&
-        !(basis.is === 'unsent' && sameAnswer(basis.answer, current.answer))))
+      (basis.updatedAt !== current.updatedAt && basis.answer !== current.answer))
   )
     given = both(given, current.answer);
   // A choice made against the account can only turn things off on this device, even if
   // the session ended before the save finished. Never copy an account yes to the device.
-  const wasAccount = basis && basis.is !== 'unknown' && usable(basis.answer);
-  const device = wasAccount || (current && !first) ? keepOff(kept.device, given) : given;
+  const device = previous?.of === 'account' ? keepOff(kept.device, given) : given;
   const next = settle(
     {
       ...kept,
@@ -268,12 +290,13 @@ export function answered(kept: Kept, choice: DataChoice, env: Env, basis = kept.
         is: 'unsent',
         answer: given,
         updatedAt: kept.account.is === 'unknown' ? null : kept.account.updatedAt,
+        ...(current?.is === 'unsent' && current.attempt && { attempt: current.attempt }),
       },
       untold: [],
       // The session may have expired while the host saved this change.
       unconfirmed: kept.unconfirmed || (!!basis && !current),
     },
-    first ? 'first' : 'settings',
+    previous ? 'settings' : 'first',
     env,
   );
   return given.usage ? next : forgetSent(next);
@@ -302,14 +325,29 @@ export function accountSays(
   answer: Answer | null,
   env: Env,
   updatedAt: number | null = null,
+  writeId?: string,
 ): Kept {
   if (!kept.account) return kept;
   let is: 'read' | 'unsent' = 'read';
+  let unconfirmed = kept.unconfirmed;
   if (kept.account.is === 'unsent') {
+    // A successful write can lose its reply. Only its own ID and answer confirm that write.
+    const { attempt } = kept.account;
+    if (
+      attempt &&
+      writeId === attempt.id &&
+      updatedAt !== null &&
+      usable(answer) &&
+      sameAnswer(attempt.answer, answer)
+    )
+      return accountHas(kept, answer, updatedAt);
     // Only replay the edit unchanged if the service still has the answer it was made against.
     if (updatedAt !== null && kept.account.updatedAt === updatedAt) return kept;
     if (!usable(answer)) return { ...kept, account: { ...kept.account, updatedAt } };
-    const merged = both(kept.account.answer, answer);
+    const pending = kept.account.answer;
+    const merged = both(pending, answer);
+    if (attempt && DATA_KINDS.some(kind => !attempt.answer[kind] && pending[kind] && !merged[kind]))
+      unconfirmed = true;
     if (!sameAnswer(merged, answer)) {
       is = 'unsent';
       answer = merged;
@@ -319,14 +357,22 @@ export function accountSays(
     return {
       ...kept,
       account: usable(kept.device)
-        ? { is: 'unsent', answer: kept.device, updatedAt }
+        ? { is: 'unsent', answer: kept.device, updatedAt, fromDevice: true }
         : { is: 'unknown' },
     };
+  if (
+    kept.account.is === 'read' &&
+    updatedAt !== null &&
+    kept.account.updatedAt === updatedAt &&
+    sameAnswer(kept.account.answer, answer)
+  )
+    return kept;
   const before = inForce(kept)?.answer;
   const device = keepOff(kept.device, answer);
   const next = settle({ ...kept, device, account: { is, answer, updatedAt } }, 'account', env);
   const followed: Kept = {
     ...next,
+    unconfirmed,
     untold: DATA_KINDS.filter(
       kind => answer[kind] && (kept.untold.includes(kind) || !before?.[kind]),
     ),
@@ -334,12 +380,25 @@ export function accountSays(
   return answer.usage ? followed : forgetSent(followed);
 }
 
+/** Keep the last write until the service confirms it, even when an edit supersedes it offline. */
+export function attempting(kept: Kept, id: string): Kept {
+  const account = kept.account;
+  if (account?.is !== 'unsent') return kept;
+  return { ...kept, account: { ...account, attempt: { id, answer: account.answer } } };
+}
+
 /** The account service has the answer that was given here. */
 export function accountHas(kept: Kept, answer: Answer, updatedAt: number): Kept {
   if (kept.account?.is !== 'unsent') return kept;
   // An edit made while this request was on its way builds on our own write.
   const is = sameAnswer(kept.account.answer, answer) ? 'read' : 'unsent';
-  return { ...kept, account: { ...kept.account, is, updatedAt } };
+  const account: OfAccount = {
+    is,
+    answer: kept.account.answer,
+    updatedAt,
+    ...(kept.account.fromDevice && { fromDevice: true }),
+  };
+  return { ...kept, account };
 }
 
 /**

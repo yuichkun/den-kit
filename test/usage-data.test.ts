@@ -132,9 +132,12 @@ it('sends usage data after a yes, has it deleted with a no, and follows the acco
   await signIn();
   const kept = await given();
   assert.equal(kept.status(), 200);
+  const initial = (await kept.json()).consent;
+  assert.match(initial.write_id, /^[a-f0-9-]{36}$/);
   assert.deepEqual(kept.request().postDataJSON(), {
     consent: { usage: true, crashes: false, version: 1 },
     if_updated_at: null,
+    write_id: initial.write_id,
   });
   assert.equal(await installId(page).textContent(), second);
 
@@ -142,9 +145,13 @@ it('sends usage data after a yes, has it deleted with a no, and follows the acco
   await usage.uncheck();
   const off = await given();
   assert.equal(off.status(), 200);
+  const updated = (await off.json()).consent;
+  assert.match(updated.write_id, /^[a-f0-9-]{36}$/);
+  assert.notEqual(updated.write_id, initial.write_id);
   assert.deepEqual(off.request().postDataJSON(), {
     consent: { usage: false, crashes: false, version: 1 },
-    if_updated_at: (await kept.json()).consent.updated_at,
+    if_updated_at: initial.updated_at,
+    write_id: updated.write_id,
   });
   assert.deepEqual((await forgets()).request().postDataJSON(), { install: second });
 

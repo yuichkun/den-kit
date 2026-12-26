@@ -94,11 +94,16 @@ describe('with an account', () => {
   it('makes the device answer the account answer when the account has none', () => {
     const e = env();
     const kept = accountSays(signedIn(answered(nothingKept(), yes, e)), null, e);
-    expect(kept.account).toEqual({ is: 'unsent', answer: yes, updatedAt: null });
+    expect(kept.account).toEqual({ is: 'unsent', answer: yes, updatedAt: null, fromDevice: true });
     expect(stateOf(kept)).toMatchObject({ of: 'account', usage: { install: id(1) }, untold: [] });
     // The install goes on: what it sent before is linked to the account with the rest.
     expect(kept.install).toMatchObject({ id: id(1), began: 'first' });
-    expect(accountHas(kept, yes, 1).account).toEqual({ is: 'read', answer: yes, updatedAt: 1 });
+    expect(accountHas(kept, yes, 1).account).toEqual({
+      is: 'read',
+      answer: yes,
+      updatedAt: 1,
+      fromDevice: true,
+    });
     reread(kept);
   });
 
@@ -202,7 +207,7 @@ describe('with an account', () => {
     const e = env();
     const before = accountSays(signedIn(nothingKept()), yes, e, 1);
     const there = accountSays(before, no, e, 2);
-    const here = answered(there, { usage: true, crashes: false }, e, before.account);
+    const here = answered(there, { usage: true, crashes: false }, e, before);
     expect(here.account).toEqual({ is: 'unsent', answer: no, updatedAt: 2 });
     expect(here.install).toBeNull();
   });
@@ -217,7 +222,7 @@ describe('with an account', () => {
   it('reports a change being saved when the account session expires', () => {
     const e = env();
     const before = accountSays(signedIn(answered(nothingKept(), yes, e)), yes, e, 1);
-    const here = answered(signedOut(before, e), no, e, before.account);
+    const here = answered(signedOut(before, e), no, e, before);
     expect(stateOf(here)).toMatchObject({
       of: 'device',
       usage: null,
@@ -230,7 +235,7 @@ describe('with an account', () => {
   it('does not copy an account yes to an unanswered device when a session ends during a save', () => {
     const e = env();
     const before = accountSays(signedIn(nothingKept()), yes, e, 1);
-    const here = answered(signedOut(before, e), { usage: true, crashes: false }, e, before.account);
+    const here = answered(signedOut(before, e), { usage: true, crashes: false }, e, before);
     expect(stateOf(here)).toEqual({ is: 'asking', unconfirmed: true });
     expect(here.install).toBeNull();
     reread(here);

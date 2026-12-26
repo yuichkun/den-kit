@@ -16,7 +16,7 @@ export type DataChoice = Record<DataKind, boolean>;
  */
 export const CONSENT_VERSION = 1;
 
-/** A session ended before the account confirmed a change. Tell the person even if they need to answer again. */
+/** The account could not confirm a change. Tell the person even if they need to answer again. */
 export type ConsentState = { unconfirmed?: boolean } & ConsentAnswer;
 
 type ConsentAnswer =

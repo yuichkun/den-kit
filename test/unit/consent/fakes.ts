@@ -92,6 +92,7 @@ export function service() {
     /** The account's answer, as the service gives it. */
     consent: null as null | { usage: boolean; crashes: boolean; version: number },
     updatedAt: 1,
+    writeId: undefined as string | undefined,
     /** Record names the receiver has stopped. */
     off: [] as string[] | '*',
     /** What to answer a request with, in place of what a service that works answers (null: that). */
@@ -141,9 +142,14 @@ export function service() {
             return json(409, { error: 'consent_changed' });
           if (state.consent) state.updatedAt++;
           state.consent = request.body.consent;
+          state.writeId = request.body.write_id;
         }
         return json(200, {
-          consent: state.consent && { ...state.consent, updated_at: state.updatedAt },
+          consent: state.consent && {
+            ...state.consent,
+            updated_at: state.updatedAt,
+            write_id: state.writeId,
+          },
         });
       }
       return json(404, { error: 'not_found' });

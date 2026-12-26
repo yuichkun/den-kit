@@ -28,6 +28,7 @@ import {
   accountSays,
   allowsCrashes,
   answered,
+  attempting,
   inForce,
   nothingKept,
   readAnswer,
@@ -296,13 +297,19 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   /** A write only applies to the answer we read. An older service rejects this form of the request. */
   async function exchange(account: Account, given?: { answer: Answer; updatedAt: number | null }) {
     const asked = session;
+    const writeId = given ? crypto.randomUUID() : undefined;
+    if (writeId) void change(attempting(kept, writeId));
     const response = await account.fetch(
       '/v1/consent',
       given
         ? {
             method: 'PUT',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ consent: given.answer, if_updated_at: given.updatedAt }),
+            body: JSON.stringify({
+              consent: given.answer,
+              if_updated_at: given.updatedAt,
+              write_id: writeId,
+            }),
             signal: timeout(),
           }
         : { signal: timeout() },
@@ -331,7 +338,9 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       void change(accountHas(kept, answer, updatedAt));
     } else {
       unread = false;
-      void change(accountSays(signedIn(kept), answer, env, updatedAt));
+      const id =
+        isObject(consent) && typeof consent.write_id === 'string' ? consent.write_id : undefined;
+      void change(accountSays(signedIn(kept), answer, env, updatedAt, id));
     }
   }
 
@@ -487,9 +496,9 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       const once = { now, uuid: () => (install ??= uuid()) };
       // The storage has the answer before anything follows from it. When the host cannot keep it, this
       // rejects and the answer before stays in force.
-      const basis = kept.account;
-      await write(answered(kept, given, once));
-      void change(answered(kept, given, once, basis));
+      const before = kept;
+      await write(answered(before, given, once));
+      void change(answered(kept, given, once, before));
       tend(true);
     },
     async told() {

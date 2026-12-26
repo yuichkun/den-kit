@@ -193,6 +193,11 @@ at sign-in has what this one sent before deleted as well.
 If a change cannot reach the account, den-kit tries again. It checks whether the account
 has changed before saving a pending answer. If it has, den-kit keeps each kind turned off
 in either answer at that check. A later change on another device can still turn it on.
+Each change carries a fresh random ID. If the reply is lost, den-kit can recognize its
+own last change and still apply a later choice you made offline. If it cannot tell whose
+change turned a kind off, it keeps that kind off. Check the setting and turn it on again
+if you want to send that data.
+
 Before signing out, den-kit tries to send any pending change. If the session ends before
 the account confirms it, den-kit keeps a notice until you dismiss it, even if you close
 Settings or reopen den-kit. Check **Settings** → **Data** while signed in to make sure
