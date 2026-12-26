@@ -3,13 +3,14 @@
 // screens, and saves the record before the host quits.
 import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { withDeadline } from '../work/deadline.ts';
-import { createApp, h, ref } from 'vue';
+import { createApp, h, ref, shallowReactive, watchEffect, type Ref } from 'vue';
 import type { Host } from '../host/index.ts';
 import { AiRequests } from '../ai/requests.ts';
 import { LlmController } from '../ai/llm.ts';
 import { PodSession } from '../workspace/pod-session.ts';
 import { defineWidgets } from '../screen/widgets/widgets.ts';
 import App from './App.vue';
+import { CODE_DRAFTS } from './code-draft.ts';
 import { claimLock, pruneWorkState } from './work-lock.ts';
 import { AUTOSAVE_KEY, KitSession, RECORD_PREFIX } from './session.ts';
 import { kitFiles } from '../screen/kit-files.ts';
@@ -149,14 +150,31 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
       if (!event.persisted) usage.stop();
     });
   }
+  const drafts = shallowReactive(new Set<Ref<boolean>>());
+  const hasDraft = () => [...drafts].some(dirty => dirty.value);
   const app = session.feature('app');
-  if (app.is === 'available')
-    app.lifecycle.beforeQuit(() => {
-      session.usage?.stop();
-      return session.flush();
+  if (app.is === 'available') {
+    app.lifecycle.beforeQuit({
+      hasDraft,
+      save: () => session.flush(),
+      close: () => session.usage?.stop(),
     });
+  } else {
+    // Leave the browser's back/forward cache alone while there is nothing to lose.
+    watchEffect(cleanup => {
+      if (!hasDraft()) return;
+      const ask = (event: BeforeUnloadEvent) => {
+        event.preventDefault();
+        event.returnValue = true;
+      };
+      window.addEventListener('beforeunload', ask);
+      cleanup(() => window.removeEventListener('beforeunload', ask));
+    });
+  }
   opening.close();
-  createApp({ render: () => h(App, { session, firstRun }) }).mount(options.mount);
+  createApp({ render: () => h(App, { session, firstRun }) })
+    .provide(CODE_DRAFTS, drafts)
+    .mount(options.mount);
   session.startHostedSound();
   return session;
 }

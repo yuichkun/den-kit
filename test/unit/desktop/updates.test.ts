@@ -88,7 +88,7 @@ describe('desktop updates', () => {
       updater.emit('update-downloaded', { version: '1.2.3' });
       expect(updates.status).toEqual({ state: 'ready', version: '1.2.3' });
       expect(updater.quitAndInstall).not.toHaveBeenCalled();
-      await updates.install(async () => {});
+      await updates.install(async () => true);
       expect(updater.quitAndInstall).toHaveBeenCalledWith(true, relaunch);
     },
   );
@@ -101,7 +101,7 @@ describe('desktop updates', () => {
     expect(updates.status).toEqual({ state: 'downloading', version: '0.2.0', percent: 41 });
     updater.emit('update-downloaded', { version: '0.2.0' });
     expect(updates.status).toEqual({ state: 'preparing', version: '0.2.0' });
-    await expect(updates.install(async () => undefined)).rejects.toThrow('not ready');
+    await expect(updates.install(async () => true)).rejects.toThrow('not ready');
     expect(updater.quitAndInstall).not.toHaveBeenCalled();
     staged();
     expect(updates.status).toEqual({ state: 'ready', version: '0.2.0' });
@@ -122,8 +122,21 @@ describe('desktop updates', () => {
     );
     await updates.install(async () => {
       order.push('save');
+      return true;
     });
     expect(order).toEqual(['save', 'install']);
+  });
+
+  it('keeps the update ready if the person cancels a restart', async () => {
+    const { updater, updates, staged } = fakes();
+    updates.start();
+    updater.emit('update-available', { version: '0.2.0' });
+    staged();
+    await updates.install(async () => false);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    expect(updates.status.state).toBe('ready');
+    await updates.install(async () => true);
+    expect(updater.quitAndInstall).toHaveBeenCalledOnce();
   });
 
   it('does not install when saving the work fails', async () => {
@@ -238,7 +251,7 @@ describe('desktop updates', () => {
       retry: false,
     });
     await updates.check();
-    await expect(updates.install(async () => {})).rejects.toThrow('not ready');
+    await expect(updates.install(async () => true)).rejects.toThrow('not ready');
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
     updater.emit('download-progress', { percent: 43 });
     expect(updates.status).toEqual({ state: 'downloading', percent: 43, version: '0.2.0' });
@@ -258,7 +271,7 @@ describe('desktop updates', () => {
       retry: false,
     });
     await updates.check();
-    await expect(updates.install(async () => {})).rejects.toThrow('not ready');
+    await expect(updates.install(async () => true)).rejects.toThrow('not ready');
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
     staged();
     expect(updates.status).toEqual({ state: 'ready', version: '0.2.0' });

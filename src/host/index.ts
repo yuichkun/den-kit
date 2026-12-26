@@ -281,6 +281,13 @@ export type UpdateStatus =
   | { state: 'preparing' | 'ready'; version: string }
   | { state: 'error'; message: string; retry?: false };
 
+/** Ask before losing a draft, save the work, then close only if the person still wants to quit. */
+export interface QuitTask {
+  hasDraft(): boolean;
+  save(): Promise<void>;
+  close(): void;
+}
+
 export interface Lifecycle {
   info(): Promise<{ version: string; update: UpdateStatus }>;
   checkForUpdates(): Promise<{ version: string; update: UpdateStatus }>;
@@ -289,6 +296,6 @@ export interface Lifecycle {
   onUpdate(listener: () => void): () => void;
   /** The host asks den-kit to show its settings (an app menu item). */
   onShowSettings(listener: () => void): () => void;
-  /** Work to finish before the host quits or restarts, such as saving. */
-  beforeQuit(task: () => Promise<void>): () => void;
+  /** Work to finish before the host quits or restarts. */
+  beforeQuit(task: QuitTask): () => void;
 }

@@ -1,9 +1,10 @@
-// The code editors (codebox and canvas) never lose code without saying so: a change to the
-// work while the editor is open, and closing with code that is not applied.
+// Code, codebox and canvas ask before losing edits when the work changes, the editor
+// closes, the app quits or the person leaves the tab.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { nativeAPI } from '../helpers/desktop-shell.ts';
+import { openKit, reloadKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
 before(async () => {
@@ -20,8 +21,10 @@ const mk = (expr: string) =>
 const notice = '[data-testid=code-notice]';
 const action = (name: string) => `${notice} button[data-action=${name}]`;
 
-async function openCodebox() {
-  const { page, errors } = await openKit(h);
+type Options = Parameters<typeof openKit>[1];
+
+async function openCodebox(options?: Options) {
+  const { page, errors } = await openKit(h, options);
   await waitCompiled(page);
   await kit(
     page,
@@ -49,8 +52,8 @@ const setCode = (page: Page, code: string) =>
   kit(page, (k, c) => k.commit([{ op: 'setCode', node: 'box1', code: c }]), code);
 const docCode = (page: Page) => kit(page, k => k.doc.value.nodes.box1.code);
 
-async function openCanvas() {
-  const { page, errors } = await openKit(h);
+async function openCanvas(options?: Options) {
+  const { page, errors } = await openKit(h, options);
   await waitCompiled(page);
   await page.keyboard.press('Control+Alt+KeyE');
   await page.waitForSelector('[data-testid=ui-view]');
@@ -235,3 +238,65 @@ describe('closing a code editor with code that is not applied', () => {
     await page.close();
   });
 });
+
+async function openFile(options?: Options) {
+  const { page, errors } = await openKit(h, options);
+  await page.getByTestId('view-code').click();
+  return { page, errors, source: page.getByTestId('file-text') };
+}
+
+for (const [name, open, keep] of [
+  ['Code', openFile, 'ControlOrMeta+s'],
+  ['codebox', openCodebox, 'ControlOrMeta+Enter'],
+  ['canvas', openCanvas, 'ControlOrMeta+Enter'],
+] as const) {
+  const marker = '// my unfinished edit';
+  it(`${name}: canceling quit keeps the draft, and keeping the edit lets the app quit quietly`, async () => {
+    const { page, source } = await open({
+      path: 'desktop.html',
+      initScript: nativeAPI(h.bridge!.token, { version: '0.0.0', update: { state: 'off' } }),
+    });
+    const quit = () => page.evaluate('window.__denKitBeforeQuit()');
+    const saved = () =>
+      page.evaluate<string>("denKitShell.storage({ op: 'read', key: 'den-kit:editor:work' })");
+    const questions: string[] = [];
+    page.on('dialog', async dialog => {
+      questions.push(dialog.type());
+      await dialog.dismiss();
+    });
+    const edit = `${await source.inputValue()}\n${marker}`;
+    await source.fill(edit);
+    assert.equal(await quit(), false);
+    assert.equal(await source.inputValue(), edit);
+    await source.press(keep);
+    assert.equal(await quit(), true);
+    assert.ok((await saved()).includes(marker));
+    assert.deepEqual(questions, ['confirm']);
+    await page.close();
+  });
+
+  it(`${name}: canceling tab close keeps the edit, and a kept edit survives reload`, async () => {
+    const { page, source } = await open();
+    await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
+    const edit = `${await source.inputValue()}\n${marker}`;
+    await source.fill(edit);
+    const [question] = await Promise.all([
+      page.waitForEvent('dialog'),
+      page.close({ runBeforeUnload: true }),
+    ]);
+    assert.equal(question.type(), 'beforeunload');
+    await question.dismiss();
+    assert.equal(await source.inputValue(), edit);
+    await source.press(keep);
+    const questions: string[] = [];
+    page.on('dialog', async dialog => {
+      questions.push(dialog.type());
+      await dialog.accept();
+    });
+    await reloadKit(page);
+    assert.deepEqual(questions, []);
+    await page.waitForFunction('!!window.__kit');
+    assert.ok((await kit(page, k => JSON.stringify(k.doc.value))).includes(marker));
+    await page.close();
+  });
+}

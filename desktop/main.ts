@@ -51,8 +51,7 @@ let storage: FileStorage;
 let crashReports: CrashReports | null = null;
 let crashesAllowed = false;
 let updates = new DesktopUpdates({ updater: null, native: null });
-let quitting = false;
-let shutdownComplete = false;
+let shutdown: 'open' | 'saving' | 'closed' = 'open';
 const openRequests = new OpenRequests(() => {
   if (window && !window.isDestroyed()) window.webContents.send('den-kit:opened');
 });
@@ -113,7 +112,7 @@ function bringForward() {
 }
 /** The person opens files with den-kit. A den-kit that is closing takes none: its page is saving the work. */
 function openFiles(paths: string[]) {
-  if (!quitting) for (const path of paths) openRequests.open(path);
+  if (shutdown === 'open') for (const path of paths) openRequests.open(path);
 }
 
 /**
@@ -225,35 +224,104 @@ function setupUpdates(): DesktopUpdates {
   });
 }
 
-/** Saves the work while the renderer is alive, then closes the local listener. */
-async function shutdown() {
-  let podFlushError: unknown;
-  if (window && !window.isDestroyed()) {
-    // The page saves the work and flushes the pod (desktop/page/main.ts).
-    await window.webContents.executeJavaScript('window.__denKitBeforeQuit?.()').catch(error => {
-      podFlushError = error;
-    });
-    await window.webContents.session.flushStorageData();
+/** Wait for the page, never counting the time a person spends answering a question. */
+async function closePage(win: BrowserWindow, restart?: ReturnType<typeof desktopAI>) {
+  const page = win.webContents;
+  if (page.isDestroyed() || page.isCrashed()) throw new Error('The editor is gone.');
+  let failed!: () => void;
+  const lost = new Promise<never>((_, reject) => {
+    failed = () => reject(new Error('The editor is not responding.'));
+  });
+  const wait = () => setTimeout(failed, 30_000);
+  let timer: ReturnType<typeof setTimeout> | undefined = wait();
+  const ipc = page.ipc;
+  const discard = async (what: 'code' | 'save') => {
+    clearTimeout(timer);
+    try {
+      win.setEnabled(true);
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        message:
+          what === 'code' ? 'Discard the code you edited?' : 'den-kit could not save all changes.',
+        detail:
+          what === 'code'
+            ? 'Cancel and choose Keep or Apply to put your code in the work.'
+            : 'Unsaved changes will be lost. Cancel to try again or export your work.',
+        buttons: ['Cancel', restart ? 'Restart Anyway' : 'Quit Anyway'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return response === 1;
+    } catch {
+      return false;
+    } finally {
+      if (timer !== undefined && !win.isDestroyed()) {
+        win.setEnabled(false);
+        timer = wait();
+      }
+    }
+  };
+  // A slow save must not leave time to type another draft after the check.
+  win.setEnabled(false);
+  page.once('render-process-gone', failed);
+  page.once('destroyed', failed);
+  ipc.handleOnce('den-kit:discard-code-on-quit', event => {
+    trusted(event);
+    return discard('code');
+  });
+  try {
+    const saved = await Promise.race([
+      lost,
+      page.executeJavaScript('window.__denKitBeforeQuit?.()').catch(() => 'failed'),
+    ]);
+    if (saved === false || (saved === 'failed' && !(await Promise.race([lost, discard('save')]))))
+      return 'cancel' as const;
+    // A request may have started while the editor saved. Refusal must leave the whole app running.
+    try {
+      restart?.prepareForUpdate();
+    } catch (error) {
+      return { refused: error };
+    }
+    await Promise.race([lost, page.executeJavaScript('window.__denKitAfterQuit?.()')]);
+    page.session.flushStorageData();
+    return 'closed' as const;
+  } finally {
+    clearTimeout(timer);
+    timer = undefined;
+    page.off('render-process-gone', failed);
+    page.off('destroyed', failed);
+    ipc.removeHandler('den-kit:discard-code-on-quit');
   }
-  await bridge?.close();
-  if (podFlushError) throw podFlushError;
 }
 
-async function installUpdate(runtime: ReturnType<typeof desktopAI>) {
-  if (quitting) throw new Error('den-kit is already closing.');
-  await updates.install(async () => {
-    runtime.prepareForUpdate();
-    quitting = true;
-    try {
-      await shutdown();
-    } catch (error) {
+/** Quit, closing the window and Restart now all wait for the same decision before tearing anything down. */
+async function prepareToQuit(restart?: ReturnType<typeof desktopAI>) {
+  if (shutdown !== 'open') return false;
+  shutdown = 'saving';
+  const win = window;
+  const result =
+    win && !win.isDestroyed()
+      ? await closePage(win, restart).catch(() => 'lost' as const)
+      : 'closed';
+  if (result !== 'closed' && result !== 'lost') {
+    shutdown = 'open';
+    win?.setEnabled(true);
+    if (result !== 'cancel') throw result.refused;
+    return false;
+  }
+  try {
+    await bridge?.close();
+    if (result === 'lost') {
       app.exit(1);
-      throw error;
-    } // Same outcome as a failed normal quit.
-    // Let quitAndInstall close the window and quit without running the shutdown again.
-    shutdownComplete = true;
+      return false;
+    }
+    shutdown = 'closed';
     updates.dispose();
-  });
+    return true;
+  } catch {
+    app.exit(1);
+    return false;
+  }
 }
 
 async function start() {
@@ -405,7 +473,7 @@ async function start() {
     await updates.check();
     return info();
   });
-  handle('den-kit:install-update', () => installUpdate(runtime));
+  handle('den-kit:install-update', () => updates.install(() => prepareToQuit(runtime)));
   handle('den-kit:capture', async value => {
     const rect = value as PageRect;
     if (
@@ -479,9 +547,9 @@ async function start() {
   window.once('ready-to-show', () => window?.show());
   // Save before macOS destroys the renderer when the person closes the window.
   window.on('close', event => {
-    if (!shutdownComplete) {
+    if (shutdown !== 'closed') {
       event.preventDefault();
-      if (!quitting) app.quit();
+      if (shutdown === 'open') app.quit();
     }
   });
   window.on('closed', () => {
@@ -551,16 +619,11 @@ async function start() {
 
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', event => {
-  if (shutdownComplete || !bridge) return;
+  if (shutdown === 'closed' || !bridge) return;
   event.preventDefault();
-  if (quitting) return;
-  quitting = true;
-  // The updater installs after a successful quit, once the work is saved.
-  void shutdown()
-    .then(() => {
-      shutdownComplete = true;
-      updates.dispose();
-      app.quit();
+  void prepareToQuit()
+    .then(ready => {
+      if (ready) app.quit();
     })
     .catch(() => app.exit(1));
 });

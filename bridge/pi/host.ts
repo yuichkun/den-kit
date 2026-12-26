@@ -397,7 +397,7 @@ export class RuntimeHost implements AgentRuntime {
     return { turn, credential };
   }
 
-  // Reserve shutdown before saving the renderer so another window cannot start a turn.
+  // Reserve shutdown before closing the editor so another window cannot start a turn.
   prepareForUpdate() {
     if (this.active.size) throw Error('Finish the current AI request before restarting.');
     this.closed = true;
