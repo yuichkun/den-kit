@@ -49,6 +49,8 @@ const state = ref<'loading' | 'ready' | 'starting' | 'playing' | 'failed'>('load
 const loading = ref('Loading work…');
 const stopped = ref(false);
 const message = ref('');
+const audioIssue = shallowRef<{ is: 'suspended' | 'error'; text: string } | null>(null);
+const suspended = computed(() => state.value === 'playing' && audioIssue.value?.is === 'suspended');
 /** The work's assets the server did not send: the rest of the work plays and shows without them. */
 const missing = ref<string[]>([]);
 const unavailable = ref(new Set<string>());
@@ -58,7 +60,7 @@ const shown = computed(() => {
   const detail = unreadable.length
     ? `Could not load ${unreadable.join(', ')}. Check the files and reload this page.`
     : '';
-  return [message.value, detail, unsent.value].filter(Boolean).join(' ');
+  return [audioIssue.value?.text, detail, unsent.value].filter(Boolean).join(' ');
 });
 const unsent = computed(() => {
   if (!missing.value.length) return '';
@@ -78,7 +80,7 @@ const engine = new AudioEngine({
     stopped.value = value;
   },
   state: (s, text) => {
-    message.value = s === 'error' || s === 'suspended' ? text : '';
+    audioIssue.value = s === 'error' || s === 'suspended' ? { is: s, text } : null;
     // The audio device closed under the sound: the start button starts it on a new one.
     if (s === 'error' && state.value === 'playing') state.value = 'ready';
   },
@@ -342,9 +344,7 @@ async function start() {
  */
 function resume(e: PointerEvent | KeyboardEvent) {
   if ('key' in e && (e.metaKey || e.ctrlKey)) return;
-  if (state.value === 'ready' && 'key' in e) void start();
-  if (state.value !== 'playing' || engine.state !== 'suspended') return;
-  void start();
+  if (suspended.value || (state.value === 'ready' && 'key' in e)) void start();
 }
 window.addEventListener('pointerdown', resume, true);
 window.addEventListener('keydown', resume, true);
@@ -433,6 +433,7 @@ onBeforeUnmount(() => {
     <PluginWindow
       v-if="spec"
       class="window"
+      :class="{ suspended }"
       :spec="spec"
       :held="held"
       :analyser="analyser"
@@ -494,6 +495,13 @@ body,
 .window {
   position: absolute;
   inset: 0;
+}
+/* A press inside a frame never reaches this page. Its box takes the press to resume, even if the work's
+   CSS sets pointer-events on the frame (a layer's important rule wins over the work's unlayered rules). */
+@layer player {
+  .window.suspended :deep([data-code-part] iframe) {
+    pointer-events: none !important;
+  }
 }
 /* Covers the whole page, so the first click starts the sound and reaches no control. */
 .start {
