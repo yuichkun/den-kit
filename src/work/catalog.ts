@@ -232,6 +232,14 @@ export class Catalog {
   input(node: PatchNode, port: PortId): PortDef | undefined {
     return this.inputs(node).find(p => p.id === port);
   }
+  /** Keep removed inputs available for editing, but leave their values out of copies and saves. */
+  withCurrentInputs(node: PatchNode): PatchNode {
+    const def = this.find(node.type);
+    if (typeof def?.inputs !== 'function' || (def.kind === 'part' && !node.iface)) return node;
+    const ports = new Set(this.inputs(node).map(p => p.id));
+    const values = Object.entries(node.values).filter(([key]) => ports.has(key));
+    return { ...node, values: Object.fromEntries(values) };
+  }
   /** Whether a work can choose how this input moves between values. */
   canGlide(node: PatchNode, port: PortDef | undefined): boolean {
     return (

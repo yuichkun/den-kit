@@ -8,6 +8,7 @@ import { controlFor } from '../../../src/screen/controls.ts';
 import { controlWithValues } from '../../../src/work/bindings.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { workAssetUses } from '../../../src/work/asset-uses.ts';
+import { CODEBOX_TEMPLATE } from '../../../src/work/codebox-template.ts';
 import { bundleHash, extractBundle } from '../../../src/work/library.ts';
 import { parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { assetsOf } from '../../../src/work/ui.ts';
@@ -45,6 +46,46 @@ const inside = (session: KitSession, part: string | undefined) =>
 const toasts = (session: KitSession) => session.toasts.value.map(t => t.text);
 
 describe('paste', () => {
+  it.each(['duplicate', 'paste'])('can %s a selection after inputs are removed', async action => {
+    const session = makeSession();
+    const ports = (...inputs: string[]) => ({
+      inputs: inputs.map(id => ({ id, type: 'signal' as const })),
+      outputs: [{ id: 'out', type: 'signal' as const }],
+    });
+    const edit = session.commit([
+      {
+        op: 'addNode',
+        node: { id: 'seq1', type: 'kit.stepSequencer', values: { a1: true, a9: true, c1: true } },
+      },
+      { op: 'setConfig', node: 'seq1', key: 'steps', value: 8 },
+      { op: 'setConfig', node: 'seq1', key: 'rows', value: 2 },
+      { op: 'addNode', node: { id: 'sum1', type: 'kit.mix', values: { level2: 0.4 } } },
+      { op: 'setConfig', node: 'sum1', key: 'channels', value: 2 },
+      {
+        op: 'addNode',
+        node: { id: 'box1', type: 'kit.codebox', ports: ports('in', 'extra'), values: { in: 0.2 } },
+      },
+      { op: 'setCode', node: 'box1', code: CODEBOX_TEMPLATE, ports: ports('in') },
+    ]);
+    if (!edit.ok) throw edit.error;
+    const ids = ['seq1', 'sum1', 'box1', 'osc1'];
+    if (action === 'duplicate') expect(await duplicate(session, ids)).toBe(true);
+    else {
+      expect(copySelection(session, ids)).toBe(true);
+      expect(await paste(session)).toBe(true);
+    }
+    expect(toasts(session)).toEqual([]);
+    expect(session.selection.value).toHaveLength(ids.length);
+    const { seq1, seq2, sum2, box2, osc2 } = session.doc.value.nodes;
+    expect(seq2).toMatchObject({ config: { rows: 2, steps: 8 }, values: { a1: true } });
+    expect(seq2.values).not.toHaveProperty('a9');
+    expect(seq2.values).not.toHaveProperty('c1');
+    expect(sum2.values).toEqual({ level1: 1, level2: 0.4 });
+    expect(box2.values).toEqual({ in: 0.2 });
+    expect(osc2.type).toBe('den.oscillator');
+    expect(seq1.values).toMatchObject({ a9: true, c1: true });
+  });
+
   it('copies the displayed value independently when a published control is pasted alone', async () => {
     const session = withPart();
     const knob = controlFor(session.doc.value, catalog, {

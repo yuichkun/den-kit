@@ -50,8 +50,9 @@ export async function writeWorkFile(
   doc: PatchDocument,
   contents: (hash: string) => Promise<Uint8Array | null>,
   build?: PlayableBuild,
+  catalog?: Catalog,
 ): Promise<{ bytes: Uint8Array; missing: string[] }> {
-  return packWork(JSON.parse(serializeDocument(doc)), doc.files, contents, build);
+  return packWork(JSON.parse(serializeDocument(doc, catalog)), doc.files, contents, build);
 }
 
 /**

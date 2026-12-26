@@ -216,7 +216,7 @@ describe('persistence', () => {
             values: { frequency: 'loud', nope: 3 },
             config: { waveform: 'saw', junk: { a: 1 } },
           },
-          ghost1: { id: 'ghost1', type: 'den.ghost' },
+          ghost1: { id: 'ghost1', type: 'den.ghost', values: { depth: 0.25 } },
           f1: { id: 'f1', type: 'den.filter', pos: { x: 'a' } },
           x: 5,
         },
@@ -246,6 +246,8 @@ describe('persistence', () => {
       { id: 'e1', from: { node: 'oscillator1', port: 'out' }, to: { node: 'f1', port: 'input' } },
     ]);
     expect(parsed.doc.nodes.f1!.pos).toEqual({ x: 0, y: 0 });
+    const saved = JSON.parse(serializeDocument(parsed.doc, catalog));
+    expect(saved.nodes.ghost1.values).toEqual({ depth: 0.25 });
   });
   it('autosave records detect corruption', () => {
     const record = makeSaveRecord(starter('bass', catalog), 1);
