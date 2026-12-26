@@ -34,24 +34,6 @@ function editResponse(route: Route, model: string) {
         .join(''),
       { headers: { 'content-type': 'text/event-stream' } },
     );
-  if (route === 'ollama') {
-    const chunk = (delta: object, finish_reason: string | null) => ({
-      id,
-      model,
-      object: 'chat.completion.chunk',
-      choices: [{ index: 0, delta, finish_reason }],
-    });
-    return events([
-      chunk(
-        {
-          role: 'assistant',
-          tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: args } }],
-        },
-        null,
-      ),
-      chunk({}, 'tool_calls'),
-    ]);
-  }
   if (route === 'anthropic')
     return events([
       {
@@ -179,7 +161,13 @@ it.each(['plan', 'openai', 'anthropic', 'ollama'] as const)(
     let followup = '';
     let result: string | undefined;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-      const body = await new Request(input, init).json();
+      const req = new Request(input, init);
+      const path = new URL(req.url).pathname;
+      if (path === '/api/version') return Response.json({ version: '0.40.22' });
+      if (path === '/api/chat') return Response.json({ done: true, done_reason: 'load' });
+      if (path === '/api/ps')
+        return Response.json({ models: [{ name: id, context_length: 64000 }] });
+      const body = await req.json();
       if (tools.length) {
         followup = JSON.stringify(body);
         // Simulate a provider error after the tool result has arrived.
@@ -191,8 +179,7 @@ it.each(['plan', 'openai', 'anthropic', 'ollama'] as const)(
         (item: { type: string }) =>
           item.type === 'additional_tools' || item.type === 'tool_search_output',
       );
-      for (const entry of [body, ...entries].flatMap(item => item.tools ?? [])) {
-        const tool = route === 'ollama' ? entry.function : entry;
+      for (const tool of [body, ...entries].flatMap(item => item.tools ?? [])) {
         if (tool.name?.startsWith('kit_'))
           tools.push({
             name: tool.name,

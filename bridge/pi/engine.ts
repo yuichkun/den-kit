@@ -142,7 +142,10 @@ class Turn {
   fresh: Extract<LlmEvent, { kind: 'thread' }>['fresh'] = false;
   /** Only a directory created for a new work that has not opened yet. */
   provisional?: string;
-  stopped = false;
+  readonly controller = new AbortController();
+  get stopped() {
+    return this.controller.signal.aborted;
+  }
   readonly calls = new Map<string, (output: ToolOutput) => void>();
   finished?: Promise<void>;
   admitted!: (root?: Conversation) => void;
@@ -221,7 +224,7 @@ export class ConversationEngine {
   }
   private async run(
     request: TurnRequest,
-    c: Connection,
+    connection: Connection,
     settings: AISettings,
     sink: TurnSink,
     turn: Turn,
@@ -279,15 +282,17 @@ export class ConversationEngine {
       });
     const tools = toolsFor({ workspace: request.workspace, subAgents: MAX_SECTIONS }).map(call);
     const music = [...tools, sectionTool(sink, () => !turn.root || turn.stopped)];
-    const selected = c.catalog.find(m => m.id === settings.model);
-    const tier =
-      selected && supportsFastMode(c.route, selected)
-        ? settings.speed === 'fast'
-          ? 'fast'
-          : c.route === 'openai'
-            ? 'default'
-            : undefined
-        : undefined;
+    const selected = connection.catalog.find(m => m.id === settings.model);
+    if (!selected) throw Error('Choose an offered model.');
+    // Never load every installed model just to find the active one's context length.
+    const c = connection.route === 'ollama' ? { ...connection, catalog: [selected] } : connection;
+    const tier = supportsFastMode(c.route, selected)
+      ? settings.speed === 'fast'
+        ? 'fast'
+        : c.route === 'openai'
+          ? 'default'
+          : undefined
+      : undefined;
     // Anthropic reads a page only through web fetch. Its model list reports web search but not
     // web fetch, which every model supports, so both follow webSearch. The basic versions run no
     // code on Anthropic's side; a newer one can stop with pause_turn, which Pi takes as the end.
@@ -305,12 +310,12 @@ export class ConversationEngine {
         hooks: [
           hook(GenerationTask, {
             beforeProviderRequest: ({ payload }) => {
-              if ((!selected?.webSearch && !tier) || !record(payload)) return;
+              if ((!selected.webSearch && !tier) || !record(payload)) return;
               return {
                 payload: {
                   ...payload,
                   ...(tier ? { service_tier: tier } : {}),
-                  ...(selected?.webSearch
+                  ...(selected.webSearch
                     ? { tools: [...(Array.isArray(payload.tools) ? payload.tools : []), ...web] }
                     : {}),
                 },
@@ -335,6 +340,14 @@ export class ConversationEngine {
     // Withhold providers during recovery, including when aborting a crashed turn.
     let active = noAuth() as Models;
     const options = { models: () => active, registry, identity: { attribution: null } };
+    let contextWindow = selected.contextWindow;
+    if (c.route === 'ollama') {
+      const { errors } = await models.refresh({ signal: turn.controller.signal });
+      if (turn.stopped) return;
+      if (errors.has(provider)) throw errors.get(provider);
+      contextWindow = models.getModel(provider, settings.model)?.contextWindow;
+    }
+    if (!contextWindow) throw Error('Could not load the selected model.');
     const resume = request.thread && (await this.exists(request.thread, 'open'));
     let id = resume ? request.thread! : randomUUID();
     if (this.held.has(id)) throw Error('Conversation is busy.');
@@ -379,13 +392,11 @@ export class ConversationEngine {
           instructions: request.instructions,
           tools: music,
           // Leave room for a reply and retain recent musical decisions on smaller local models.
-          compaction: selected
-            ? {
-                reserveTokens: Math.min(16384, Math.floor(selected.contextWindow / 4)),
-                keepRecentTokens: Math.min(20000, Math.floor(selected.contextWindow / 4)),
-                backgroundTokens: Math.min(32768, Math.floor(selected.contextWindow / 8)),
-              }
-            : undefined,
+          compaction: {
+            reserveTokens: Math.min(16384, Math.floor(contextWindow / 4)),
+            keepRecentTokens: Math.min(20000, Math.floor(contextWindow / 4)),
+            backgroundTokens: Math.min(32768, Math.floor(contextWindow / 8)),
+          },
         },
         ctx,
       );
@@ -418,7 +429,7 @@ export class ConversationEngine {
         sink,
         line,
         await harness.snapshot(UsageDoc, root.id, ctx),
-        selected?.contextWindow ?? null,
+        contextWindow,
         undefined,
         usedBefore,
       );
@@ -458,7 +469,7 @@ export class ConversationEngine {
   async stop(id: string) {
     const turn = this.turns.get(id);
     if (!turn) return;
-    turn.stopped = true;
+    turn.controller.abort();
     const abort = turn.root?.abort(ctx);
     for (const finish of turn.calls.values()) finish({ success: false, text: 'Stopped.' });
     await abort;

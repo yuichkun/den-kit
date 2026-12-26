@@ -14,6 +14,20 @@ export function requestFailure(
   const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
   const detail = raw.slice(0, 4096);
+  if (route === 'ollama') {
+    if (detail === 'Ollama needs an update.')
+      return {
+        code: 'connection',
+        message: 'This version of Ollama may cut off part of the request.',
+        fix: 'Update Ollama, restart it and send your request again.',
+      };
+    if (detail === 'Ollama context length unavailable.')
+      return {
+        code: 'connection',
+        message: 'den-kit could not check how much this model can read.',
+        fix: 'Restart Ollama and try again, or choose another local model in Settings.',
+      };
+  }
   if (
     code === 'auth' ||
     (code !== 'connection' &&
@@ -70,7 +84,18 @@ export function requestFailure(
   if (
     isContextOverflow({ stopReason: 'error', errorMessage: detail } as AssistantMessage) ||
     /context window|Summarization (?:hit|attempted|produced)/i.test(detail)
-  )
+  ) {
+    if (route === 'ollama')
+      return {
+        code: 'context',
+        message:
+          'Ollama could not fit the full request, including den-kit’s instructions and tools.',
+        fix:
+          'Increase Context length in Ollama settings or choose a model with a larger context in den-kit.' +
+          (during === 'going-on'
+            ? ' Sending again with this model starts a new conversation.'
+            : ''),
+      };
     return during === 'going-on'
       ? {
           code: 'context',
@@ -82,6 +107,7 @@ export function requestFailure(
           message: 'This request needs more context than the model has.',
           fix: 'Choose a model with a larger context in Settings or ask for less at a time.',
         };
+  }
   if (/\b(?:408|504)\b|timed? out|timeout|ETIMEDOUT|did not answer/i.test(detail))
     return {
       code: 'timeout',

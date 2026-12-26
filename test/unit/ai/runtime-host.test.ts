@@ -97,7 +97,7 @@ describe('the host and durable runtime', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
-  it('lists only installed local models advertising tool support', async () => {
+  it('lists installed tool-capable models without treating a model limit as its running window', async () => {
     const payloads = [
       { models: [{ name: 'synth' }, { name: 'text' }] },
       {
@@ -109,7 +109,7 @@ describe('the host and durable runtime', () => {
     const items = await listModels('ollama', undefined, new AbortController().signal, async () =>
       Response.json(payloads.shift()),
     );
-    expect(items).toEqual([{ id: 'synth', name: 'synth', contextWindow: 8192, images: true }]);
+    expect(items).toEqual([{ id: 'synth', name: 'synth', images: true }]);
   });
 });
 

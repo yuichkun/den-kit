@@ -46,9 +46,9 @@ the [AI configuration](development.md#ai-configuration) and restart the host aft
 In the desktop app, open **Settings** and check which connection is in use. If sign-in ended, choose the
 account again in the app and finish the consent screen in your browser. **Manage usage**
 opens the plan's usage settings. For an API key, remove the connection and enter the
-replacement in the separate window. For Ollama, start the local server and check that
-the installed model supports tool calls. If the AI process stops during a request,
-check your work before sending the request again. If the AI panel shows **Reconnect AI**, click it.
+replacement in the separate window. For Ollama, check the [local model setup](usage.md#the-desktop-app).
+If the AI process stops during a request, check your work before sending the request again.
+If the AI panel shows **Reconnect AI**, click it.
 If earlier messages do not load, choose **Retry** in the AI panel.
 Your instrument and manual edits stay available. If you removed the selected
 connection, choose the one you want under **Connected** in Settings → **AI**. See

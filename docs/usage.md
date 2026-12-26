@@ -101,8 +101,14 @@ Choose **Manage usage** to see your account's usage page.
 On supported OpenAI API models, choosing Fast uses a higher-priced processing tier.
 [Fast mode pricing and availability](https://developers.openai.com/api/docs/guides/fast-mode).
 Enter an API key in the separate app window. Choose **Remove** when you finish using
-a connection. With a local model, start Ollama on this computer and install a model
-that supports tools before opening Settings.
+a connection.
+
+For a local model, start Ollama 0.40.16 or later on this computer and install a model
+that supports tools before opening Settings. If the full request does not fit, increase
+**Context length** in Ollama settings or set `OLLAMA_CONTEXT_LENGTH` when starting
+`ollama serve`. [Ollama recommends at least 64,000 tokens for agents](https://docs.ollama.com/context-length).
+A larger context needs more memory. If the model cannot go that high, choose one
+with a larger context in den-kit.
 
 Ask AI to change the sound or design the plugin. It can write a Codebox, import
 a public asset or build a Code Part using a package such as Three.js. Changes in one
