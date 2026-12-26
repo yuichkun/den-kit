@@ -49,8 +49,11 @@ export interface PodHost {
   network(open: boolean): void | Promise<void>;
   /** Stop everything still running in the pod, what earlier commands left in the background included; rejects when it cannot make sure. */
   stopAll(): Promise<void>;
-  /** How long after `sync` the pod's disk takes to keep what was written (none: sync is enough). */
-  readonly settleMs?: number;
+  /**
+   * After `sync`, wait until the pod's disk keeps what was written even if the pod closes; rejects
+   * when it cannot make sure (none: sync is enough).
+   */
+  settle?(): Promise<void>;
 
   dispose?(): void;
 }

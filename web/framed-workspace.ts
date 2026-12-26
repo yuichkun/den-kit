@@ -67,9 +67,9 @@ async function create(work: string, progress?: (text: string) => void): Promise<
     });
   };
   try {
-    const ready = new Promise<{ home: string; settleMs: number }>((resolve, reject) => {
+    const ready = new Promise<{ home: string }>((resolve, reject) => {
       waits.set(0, {
-        resolve: value => resolve(value as { home: string; settleMs: number }),
+        resolve: value => resolve(value as { home: string }),
         reject,
       });
       const script = frame.contentDocument!.createElement('script');
@@ -97,14 +97,13 @@ async function create(work: string, progress?: (text: string) => void): Promise<
           ),
       300_000,
     );
-    const { home, settleMs } = await ready.finally(() => clearTimeout(timer));
+    const { home } = await ready.finally(() => clearTimeout(timer));
     return {
       kind: 'browserpod',
       get closed() {
         return closed;
       },
       home,
-      settleMs,
       dispose,
       run: (script, { onOutput, ...opts } = {}) =>
         call<PodRunResult>('run', [script, opts], onOutput, (opts.timeoutMs ?? 120_000) + 30_000),
@@ -131,6 +130,7 @@ async function create(work: string, progress?: (text: string) => void): Promise<
       readFile: path => call('readFile', [path]),
       writeFile: (path, content) => call('writeFile', [path, content]),
       network: open => call<void>('network', [open]),
+      settle: () => call<void>('settle', []),
       stopAll: () => call('stopAll', []),
     };
   } catch (error) {

@@ -150,6 +150,8 @@ const READY: PodStatus = { is: 'ready', message: 'Ready.' };
 const COMMAND_TIMEOUT = 120_000;
 const MAX_COMMAND_TIMEOUT = 600_000;
 const FLUSH_TIMEOUT = 5000;
+/** The longest that closing a pod waits for a slow disk after `sync`. */
+const SETTLE_TIMEOUT = 20_000;
 const LOG_LIMIT = 200;
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** git with an identity and no signing (the pod has no config of its own). */
@@ -275,10 +277,7 @@ export class PodSession {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race([
-        host.run('sync', { cwd: host.home, timeoutMs: 2500 }).then(async r => {
-          if (host.settleMs) await new Promise(settled => setTimeout(settled, host.settleMs));
-          return r;
-        }),
+        host.run('sync', { cwd: host.home, timeoutMs: 2500 }),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
             () => reject(new Error('Project storage synchronization failed.')),
@@ -288,6 +287,7 @@ export class PodSession {
       ]);
       if (result.exitCode !== 0 || result.timedOut)
         throw new Error('Project storage synchronization failed.');
+      if (host.settle) await withDeadline(SETTLE_TIMEOUT, () => host.settle!());
     } catch {
       throw new Error('Project storage synchronization failed.');
     } finally {
