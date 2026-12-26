@@ -476,7 +476,7 @@ describe('with an account', () => {
     await settle();
     expect(api.to('/v1/consent').map(sent => [sent.method, sent.type, sent.body])).toEqual([
       ['GET', null, null],
-      ['PUT', 'application/json', answer(true, true)],
+      ['PUT', 'application/json', { consent: answer(true, true), if_updated_at: null }],
     ]);
     expect(api.state.consent).toEqual(answer(true, true));
     expect(kept().account).toEqual({ is: 'read', answer: answer(true, true), updatedAt: 1 });
@@ -561,7 +561,7 @@ describe('with an account', () => {
     await consent.set({ usage: true, crashes: true });
     await settle();
     expect(api.state.consent).toEqual(answer(true, true));
-    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true), updatedAt: 1 });
+    expect(kept().account).toEqual({ is: 'read', answer: answer(true, true), updatedAt: 2 });
   });
 
   for (const reopen of [false, true])
@@ -594,6 +594,55 @@ describe('with an account', () => {
       expect(await next.consent.run()).toBeNull();
       expect(api.state.forgotten).toEqual([id(1)]);
     });
+
+  for (const retry of ['timer', 'restart', 'sign-out'])
+    it(`merges an opt-out made between the read and the write on ${retry}`, async () => {
+      const { open, api, time } = device();
+      api.state.signedIn = true;
+      api.state.consent = answer(true, true);
+      const first = open(retry === 'restart' ? { later: () => () => {} } : {});
+      await first.consent.state();
+      api.state.answer = () => api.json(503, {});
+      await first.consent.set({ usage: true, crashes: false });
+      await settle();
+      api.sent.length = 0;
+      api.state.answer = request => {
+        if (request.method === 'PUT' && api.state.updatedAt === 1) {
+          api.state.consent = answer(false, true);
+          api.state.updatedAt++;
+        }
+        return null;
+      };
+      if (retry === 'timer') await time.advance(WAIT.retryMs);
+      if (retry === 'restart') await open().consent.state();
+      if (retry === 'sign-out') await first.account.signOut();
+      await settle();
+      expect(api.to('/v1/consent').map(r => r.method)).toEqual(['GET', 'PUT', 'GET', 'PUT']);
+      expect(api.to('/v1/consent', 'PUT').map(r => r.body)).toEqual([
+        { consent: answer(true, false), if_updated_at: 1 },
+        { consent: answer(false, false), if_updated_at: 2 },
+      ]);
+      expect(api.state.consent).toEqual(answer(false, false));
+    });
+
+  it('keeps the edit through repeated conflicts without an immediate retry loop', async () => {
+    const { open, api, time, kept } = device();
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const { consent } = open();
+    await consent.state();
+    api.state.answer = request => {
+      if (request.method === 'PUT') api.state.updatedAt++;
+      return null;
+    };
+    await consent.set({ usage: false, crashes: true });
+    await settle();
+    expect(api.to('/v1/consent', 'PUT')).toHaveLength(2);
+    expect(kept().account).toEqual({ is: 'unsent', answer: answer(false, true), updatedAt: 3 });
+    api.state.answer = null;
+    await time.advance(WAIT.retryMs);
+    expect(api.state.consent).toEqual(answer(false, true));
+  });
 
   it('retries an offline yes against the unchanged answer after reopening', async () => {
     const { open, api } = device();

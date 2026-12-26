@@ -294,8 +294,8 @@ export function accountSays(
   let is: 'read' | 'unsent' = 'read';
   if (kept.account.is === 'unsent') {
     // Only replay the edit unchanged if the service still has the answer it was made against.
-    if (!usable(answer) || (updatedAt !== null && kept.account.updatedAt === updatedAt))
-      return kept;
+    if (updatedAt !== null && kept.account.updatedAt === updatedAt) return kept;
+    if (!usable(answer)) return { ...kept, account: { ...kept.account, updatedAt } };
     const merged = both(kept.account.answer, answer);
     if (!sameAnswer(merged, answer)) {
       is = 'unsent';

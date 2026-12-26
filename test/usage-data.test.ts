@@ -132,14 +132,20 @@ it('sends usage data after a yes, has it deleted with a no, and follows the acco
   await signIn();
   const kept = await given();
   assert.equal(kept.status(), 200);
-  assert.deepEqual(kept.request().postDataJSON(), { usage: true, crashes: false, version: 1 });
+  assert.deepEqual(kept.request().postDataJSON(), {
+    consent: { usage: true, crashes: false, version: 1 },
+    if_updated_at: null,
+  });
   assert.equal(await installId(page).textContent(), second);
 
   // A no while signed in is the account's, and has what was sent deleted.
   await usage.uncheck();
   const off = await given();
   assert.equal(off.status(), 200);
-  assert.deepEqual(off.request().postDataJSON(), { usage: false, crashes: false, version: 1 });
+  assert.deepEqual(off.request().postDataJSON(), {
+    consent: { usage: false, crashes: false, version: 1 },
+    if_updated_at: (await kept.json()).consent.updated_at,
+  });
   assert.deepEqual((await forgets()).request().postDataJSON(), { install: second });
 
   // Signed out, this browser has its own answer again. Its yes does not outlast the next sign-in:

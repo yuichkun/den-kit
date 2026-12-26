@@ -296,8 +296,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     void change(signedOut(kept, env));
   }
 
-  /** The service returns the answer and its update time on both reads and writes. */
-  async function exchange(account: Account, given?: Answer) {
+  /** A write only applies to the answer we read. An older service rejects this form of the request. */
+  async function exchange(account: Account, given?: { answer: Answer; updatedAt: number | null }) {
     const asked = session;
     const response = await account.fetch(
       '/v1/consent',
@@ -305,7 +305,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
         ? {
             method: 'PUT',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(given),
+            body: JSON.stringify({ consent: given.answer, if_updated_at: given.updatedAt }),
             signal: timeout(),
           }
         : { signal: timeout() },
@@ -313,6 +313,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     const body: unknown = response.ok ? await response.json() : null;
     if (asked !== session) return;
     if (response.status === 401) return seenOut();
+    if (given && response.status === 409) return 'changed';
     const consent = isObject(body) ? body.consent : undefined;
     const answer = readAnswer(consent);
     const updatedAt = isObject(consent) ? consent.updated_at : undefined;
@@ -329,7 +330,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     )
       throw new Error('The answer could not be read.');
     if (given) {
-      if (!sameAnswer(given, answer)) throw new Error('The answer could not be kept.');
+      if (!sameAnswer(given.answer, answer)) throw new Error('The answer could not be kept.');
       void change(accountHas(kept, answer, updatedAt));
     } else {
       unread = false;
@@ -346,9 +347,15 @@ export function pageConsent(parts: ConsentParts): PageConsent {
         // Turning usage data off also deletes records. Let any batch on its way finish first.
         await clearing;
         if (asked !== session) return;
-        if (unread || kept.account?.is === 'unsent') await exchange(account);
-        if (asked === session && kept.account?.is === 'unsent')
-          await exchange(account, kept.account.answer);
+        if (!unread && kept.account?.is !== 'unsent') return;
+        // A second device may have written between the read and the write. Read and merge
+        // again immediately on a conflict. Repeated contention takes the usual retry delay.
+        for (let attempt = 0; ; attempt++) {
+          await exchange(account);
+          if (asked !== session || kept.account?.is !== 'unsent') return;
+          if (attempt === 2) throw new Error('The account answer keeps changing.');
+          if ((await exchange(account, kept.account)) !== 'changed' || asked !== session) return;
+        }
       } finally {
         syncing = null;
       }
