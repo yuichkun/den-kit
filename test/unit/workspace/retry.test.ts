@@ -324,6 +324,57 @@ describe('project file synchronization', () => {
   );
 });
 
+describe('repairing a stopped project builder', () => {
+  it('restarts on Undo even while the last failed start is finishing', async () => {
+    const h = harness();
+    await boot(h);
+    const doc = h.session.doc as Ref<PatchDocument>;
+    const original = doc.value;
+    h.setNext('hang');
+    doc.value = {
+      ...original,
+      files: { ...original.files, 'package.json': { text: '{}' } },
+    };
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 3; i++) {
+      h.starts.at(-1)!.crash();
+      await vi.advanceTimersByTimeAsync(i < 2 ? 100 : 0);
+    }
+    expect(statusMessage(h.pod.status.value)).toMatch(/keeps stopping/);
+    h.setNext('ready');
+    doc.value = original;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.pod.status.value.is).toBe('ready');
+    expect(h.starts).toHaveLength(5);
+    expect(h.starts.filter(p => p.running)).toHaveLength(1);
+    await exhaustCrashBudget(h);
+    expect(h.starts).toHaveLength(7);
+    expect(h.pod.retryable).toBe(true);
+  });
+
+  it('restarts when the work accepts a repaired manifest from the AI', async () => {
+    const h = harness();
+    await boot(h);
+    await exhaustCrashBudget(h);
+    const doc = h.session.doc as Ref<PatchDocument>;
+    const manifest = textFiles(doc.value.files)['package.json']! + '\n';
+    await h.pod.writeFile('package.json', manifest);
+    const keeping = h.pod.keepChanges(intents => {
+      const edit = commit(new History(), doc.value, intents, catalog, {
+        author: { kind: 'ai-llm', take: 'screen' },
+      });
+      if (!edit.ok) throw edit.error;
+      doc.value = edit.doc;
+      return { ok: true };
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await keeping).changes).toEqual({ 'package.json': 'changed' });
+    expect(h.pod.status.value.is).toBe('ready');
+    expect(h.starts).toHaveLength(4);
+    expect(h.network).toEqual([true, false, true, false]);
+  });
+});
+
 describe('explicit project preview retry', () => {
   it('reports an unwritable builder and recovers on the same project disk', async () => {
     const h = harness();
