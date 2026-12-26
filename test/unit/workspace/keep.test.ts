@@ -242,6 +242,19 @@ describe('reading the project back', () => {
     expect(await pod.readFile('a.ts')).toBe('saved');
   });
 
+  it('keeps an unreadable new file out of the next command', async () => {
+    const { pod, files, host, work } = await harness({ 'a.ts': 'saved' });
+    const path = pod.projectDir + '/partial.ts';
+    const read = host.readFile;
+    files.set(path, 'unfinished');
+    host.readFile = async file => (file === path ? null : read(file));
+    await pod.keepChanges(() => ({ ok: false, message: 'Stopped' }));
+    host.readFile = read;
+    expect((await pod.runForYou('ls')).changed).toEqual([]);
+    expect(work()).toEqual({ 'a.ts': 'saved' });
+    expect(await pod.readFile('partial.ts')).toBeNull();
+  });
+
   it.each(['you', 'ai'] as const)(
     'keeps edits made while a second command runs for %s',
     async who => {

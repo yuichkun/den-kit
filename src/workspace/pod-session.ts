@@ -562,8 +562,14 @@ export class PodSession {
     }, 300);
     try {
       // A failed command may have written files. Never let the next caller take credit for them.
-      if ((discard || retry) && this.pendingChanges)
+      if ((discard || retry) && this.unread.value) {
+        // A write can fail because its target is a folder. Never try to remove that folder.
+        for (const path of this.unread.value) {
+          const kind = await this.filesCommand(`if [ -d ${q(path)} ]; then echo directory; fi`);
+          if (kind.trim() === 'directory') this.unread.value.delete(path);
+        }
         await this.keep(() => ({ ok: false, message: 'The operation failed.' }));
+      }
       await this.writeAll(false);
       this.setFileStatus(null);
       return host;
@@ -748,8 +754,14 @@ export class PodSession {
       ? { ok: false, message: `${conflict} changed in the work while reading the project.` }
       : land(intents);
     if (!landed.ok) {
+      const rulesChanged = Object.entries(files).some(
+        ([path, text]) =>
+          /(^|\/)\.gitignore$/.test(path) && text !== (this.known.get(path) ?? null),
+      );
       await this.putBack([...assets.keys()]);
       await this.putBackText(Object.keys(files));
+      // Restoring an ignore rule can reveal more files made by the refused command.
+      if (rulesChanged) await this.readAndKeep(() => landed);
       return { changes, skipped, refused: landed.message };
     }
     // Keep the previous disk contents as the comparison point until the work accepts the changes.
@@ -857,7 +869,7 @@ export class PodSession {
         if (this.unread.value?.has(path)) {
           skipped.push(`${path} (could not be read after writing)`);
           rejected.push(path);
-        } else if (known !== undefined) unreadable.push(path);
+        } else unreadable.push(path);
         continue;
       }
       // The work may already have an edit, addition or deletion waiting to be written.
@@ -886,23 +898,21 @@ export class PodSession {
     // A failed read can also mean permission denied. Ask which entries are missing,
     // by number so even a whole work's worth of long paths fits in the command output.
     if (unreadable.length) {
-      const missing = await host.run(
+      const missing = await this.filesCommand(
         `node -e 'const fs = require("node:fs");
           process.argv.slice(1).forEach((path, i) => {
             try { fs.lstatSync(path) } catch (error) { if (error.code === "ENOENT") console.log(i) }
           })' -- ${unreadable.map(q).join(' ')}`,
-        { cwd: this.projectDir, timeoutMs: 60_000 },
       );
-      const absent = new Set(
-        !missing.timedOut && missing.exitCode === 0 ? missing.output.split('\n') : [],
-      );
+      const absent = new Set(missing.split('\n'));
       for (const [i, path] of unreadable.entries()) {
-        if (!absent.has(String(i)) || !this.known.has(path)) {
+        if (!absent.has(String(i))) {
           skipped.push(`${path} (could not be read)`);
           rejected.push(path);
           continue;
         }
         const known = this.known.get(path);
+        if (known === undefined) continue;
         if (base[path] === known) files[path] = null;
         else {
           this.known.delete(path);
