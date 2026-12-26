@@ -238,6 +238,8 @@ export class PodSession {
     this.stopWork = watch(
       () => session.doc.value.id,
       () => {
+        // The new work's saved build can report while the previous pod is still closing.
+        this.parts.value = {};
         if (this.work !== null && this.otherWork()) void this.ensure().catch(() => {});
       },
       { flush: 'sync' },
@@ -354,7 +356,6 @@ export class PodSession {
     this.repository = null;
     this.known.clear();
     this.knownAssets.clear();
-    this.parts.value = {};
     this.log.value = [];
     this.builderOutput.value = '';
     this.unread = false;
