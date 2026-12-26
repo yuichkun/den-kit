@@ -25,7 +25,7 @@ import type { KitSession } from '../../src/editor/session.ts';
 import { connectFakePod } from '../../test/fakes/pod/client.ts';
 import type { PodHost } from '../../src/host/workspace.ts';
 import { PodSession, statusFix, statusMessage } from '../../src/workspace/pod-session.ts';
-import { starterPart, withTemplate } from '../../src/workspace/template.ts';
+import { starterPart, templateFiles, withTemplate } from '../../src/workspace/template.ts';
 import { LlmWorkspace } from '../../src/ai/llm-workspace.ts';
 import { startFakePod, type FakePod } from '../fakes/pod/fake-pod.ts';
 import { kitFiles } from '../../src/screen/kit-files.ts';
@@ -983,6 +983,71 @@ describe("each work's pod (test pod)", () => {
   afterAll(async () => {
     await fake?.close();
   });
+
+  it.each([false, true])(
+    'repairs dependencies on opening a work (retry first: %s)',
+    async retry => {
+      const kit = session({ ...starter('bass', catalog), id: 'repair-' + retry });
+      const files = templateFiles();
+      const path = 'src/parts/dial.ts';
+      const broken = JSON.stringify({ dependencies: { missing: 'file:./missing.tgz' } });
+      expect(
+        kit.commit([
+          {
+            op: 'setProjectFiles',
+            files: { ...files, 'package.json': broken, [path]: starterPart('dial') },
+          },
+        ]).ok,
+      ).toBe(true);
+      const pod = new PodSession(
+        kit,
+        {
+          is: 'available',
+          workspace: { kind: 'fake', create: work => connectFakePod(fake.url, work) },
+        },
+        kitFiles(),
+      );
+      const ai = new LlmWorkspace({
+        catalog,
+        images: false,
+        read: () => kit.doc.value,
+        land: intents => {
+          const r = kit.commit(intents);
+          return r.ok ? { ok: true } : { ok: false, message: r.error.message };
+        },
+        compile: async () => ({ ok: true, ms: 1 }),
+        render: () => Promise.reject(new Error('no rendering here')),
+        look: () => Promise.reject(new Error('no looking here')),
+        pod: pod.access(),
+      });
+      try {
+        await pod.ensure();
+        if (retry) await pod.retry();
+        expect(pod.status.value.is).toBe('failed');
+        expect((await pod.runForYou('ls package.json')).result.exitCode).toBe(0);
+        expect((await ai.call('kit_bash', { command: 'ls package.json' })).text).toContain(
+          '[exit 0',
+        );
+        expect((await ai.call('kit_read_file', { path: 'package.json' })).text).toContain(
+          'missing.tgz',
+        );
+        expect(pod.log.value.filter(e => e.command === 'npm install')).toHaveLength(retry ? 2 : 1);
+        expect(pod.log.value.some(e => e.command === 'Start project builder')).toBe(false);
+        const fixed = await ai.call('kit_write_file', {
+          path: 'package.json',
+          content: files['package.json']!,
+        });
+        expect(fixed.success, fixed.text).toBe(true);
+        expect(pod.status.value.is).toBe('ready');
+        expect(textFiles(kit.doc.value.files)['package.json']).toBe(files['package.json']);
+        const changed = starterPart('dial') + '// updated\n';
+        expect(kit.commit([{ op: 'setProjectFiles', files: { [path]: changed } }]).ok).toBe(true);
+        await vi.waitFor(async () => expect(await pod.readFile(path)).toBe(changed));
+      } finally {
+        pod.dispose();
+      }
+    },
+  );
 
   it('reaches the internet only while den-kit installs packages (npm, from the npm registry, no install scripts)', async () => {
     const kit = session(starter('bass', catalog));
