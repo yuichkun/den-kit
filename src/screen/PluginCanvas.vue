@@ -114,7 +114,7 @@ function frame(t: number): CanvasFrame {
     spectrum,
     ...controls(),
     colors,
-    pointer: { ...pointer },
+    pointer: pointerState(),
   };
 }
 function tick(t: number) {
@@ -128,50 +128,47 @@ function tick(t: number) {
 }
 
 // ---- the mouse ---------------------------------------------------------------------------
-let pointer: CanvasPointer = { ...NO_POINTER };
+let pointer: Omit<CanvasPointer, 'down'> = NO_POINTER;
 /**
  * The gesture the canvas's writes belong to: a press (it ends once the worker has
  * handled the release), or loose writes (wheel turns, drawing) that end after a
  * pause. Writes that share a gesture merge into one undo step; ending one sends
  * nothing (sending the last values again could land after a ⌘Z and redo it).
  */
-let gesture: {
-  key: string;
-  press: boolean;
-  releaseSeq: number | null;
-  timer: ReturnType<typeof setTimeout> | null;
-} | null = null;
+type Gesture =
+  | { kind: 'pressed'; key: string; pointerId: number }
+  | { kind: 'releasing'; key: string; seq: number }
+  | { kind: 'loose'; key: string; timer: ReturnType<typeof setTimeout> };
+let gesture: Gesture | null = null;
 let gestures = 0;
 const QUIET_MS = 400;
-function startGesture(press: boolean) {
-  endGesture();
-  gesture = {
-    key: `canvas-${props.element.id}-${++gestures}-${Date.now()}`,
-    press,
-    releaseSeq: null,
-    timer: null,
-  };
-  return gesture;
+function pointerState(type?: CanvasPointerType): CanvasPointer {
+  return { ...pointer, down: gesture?.kind === 'pressed' && type !== 'up' };
 }
-function endGesture() {
-  if (gesture?.timer) clearTimeout(gesture.timer);
-  gesture = null;
+function gestureKey() {
+  return `canvas-${props.element.id}-${++gestures}-${Date.now()}`;
+}
+function setGesture(next: Gesture | null) {
+  if (gesture?.kind === 'loose') clearTimeout(gesture.timer);
+  gesture = next;
+}
+function resetInput() {
+  if (gesture?.kind === 'pressed' && box.value?.hasPointerCapture(gesture.pointerId))
+    box.value.releasePointerCapture(gesture.pointerId);
+  setGesture(null);
+  pointer = NO_POINTER;
 }
 function onSet(id: string, values: Record<string, number | boolean>, write: number) {
   // Taken in, whether or not it lands (the plugin may have stopped playing): from here on the canvas reads the page's values.
   acked = Math.max(acked, write);
   if (!props.play) return;
-  const g = gesture ?? startGesture(false);
-  emit('set', id, values, g.key);
-  if (!g.press) {
-    if (g.timer) clearTimeout(g.timer);
-    g.timer = setTimeout(() => {
-      if (gesture === g) endGesture();
-    }, QUIET_MS);
-  }
+  const key = gesture?.key ?? gestureKey();
+  if (!gesture || gesture.kind === 'loose')
+    setGesture({ kind: 'loose', key, timer: setTimeout(() => setGesture(null), QUIET_MS) });
+  emit('set', id, values, key);
 }
 function onHandled(seq: number) {
-  if (gesture?.press && gesture.releaseSeq === seq) endGesture();
+  if (gesture?.kind === 'releasing' && gesture.seq === seq) setGesture(null);
 }
 
 /** The event's point in the canvas's own pixels (the canvas may be scaled with the plugin, and turned). */
@@ -196,7 +193,7 @@ function local(e: MouseEvent): { x: number; y: number } {
 function send(
   type: CanvasPointerType,
   e: MouseEvent,
-  extra: { dx?: number; dy?: number; over?: boolean; down?: boolean } = {},
+  extra: { dx?: number; dy?: number; over?: boolean } = {},
 ): number {
   const p = local(e);
   const dx = extra.dx ?? p.x - pointer.x,
@@ -205,7 +202,6 @@ function send(
     x: p.x,
     y: p.y,
     over: extra.over ?? pointer.over,
-    down: extra.down ?? pointer.down,
     shift: e.shiftKey,
     alt: e.altKey,
     meta: e.metaKey || e.ctrlKey,
@@ -220,11 +216,12 @@ function send(
     alt: e.altKey,
     meta: e.metaKey || e.ctrlKey,
   };
-  return runner?.pointer(event, pointer, controls) ?? -1;
+  return runner?.pointer(event, pointerState(type), controls) ?? -1;
 }
 const live = () => props.play && interactive.value && runner && !runner.stopped;
 function down(e: PointerEvent) {
   if (!live() || e.button !== 0) return;
+  if (gesture?.kind === 'pressed' && gesture.pointerId !== e.pointerId) return;
   e.preventDefault();
   e.stopPropagation();
   // The focus moves as on a click, which the default prevented above would not do: off a text field (the AI prompt,
@@ -235,22 +232,26 @@ function down(e: PointerEvent) {
     else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }
   box.value!.setPointerCapture(e.pointerId);
-  startGesture(true);
-  send('down', e, { down: true, over: true, dx: 0, dy: 0 });
+  setGesture({ kind: 'pressed', key: gestureKey(), pointerId: e.pointerId });
+  send('down', e, { over: true, dx: 0, dy: 0 });
 }
 function move(e: PointerEvent) {
+  if (gesture?.kind === 'pressed') {
+    if (gesture.pointerId !== e.pointerId) return;
+    // As in behaviors/dom.ts, a move with the main button up stands in for a lost release.
+    if ((e.buttons & 1) === 0) return up(e);
+  }
   if (live()) send('move', e, { over: true });
 }
 function up(e: PointerEvent) {
-  if (!live() || !pointer.down) return;
-  const seq = send('up', e, { down: false });
-  if (gesture?.press) {
-    if (seq < 0) endGesture();
-    else gesture.releaseSeq = seq;
-  }
+  if (gesture?.kind !== 'pressed' || gesture.pointerId !== e.pointerId) return;
+  if (!live()) return resetInput();
+  // The worker sees the button up, but its writes still belong to this press until onHandled.
+  const seq = send('up', e);
+  setGesture(seq < 0 ? null : { kind: 'releasing', key: gesture.key, seq });
 }
 function leave(e: PointerEvent) {
-  if (live() && !pointer.down) send('leave', e, { over: false });
+  if (live() && gesture?.kind !== 'pressed') send('leave', e, { over: false });
 }
 function wheel(e: WheelEvent) {
   if (!live()) return;
@@ -269,7 +270,7 @@ function dbl(e: MouseEvent) {
 // A canvas can be handed to a worker only once: every (re)start renders a fresh one.
 const generation = ref(0);
 async function start() {
-  endGesture();
+  resetInput();
   runner?.stop();
   runner = null;
   acked = 0;
@@ -290,7 +291,7 @@ async function start() {
       error.value = s.error ? `${s.error}${s.line ? ` (line ${s.line})` : ''}` : null;
       emit('status', s.error, s.line);
       if (!s.error) return;
-      endGesture();
+      resetInput();
       // A stopped canvas takes no more mouse: the controls under it play, with the usual cursor.
       interactive.value = false;
       cursor.value = 'default';
@@ -315,7 +316,7 @@ onMounted(() => {
   box.value?.addEventListener('wheel', wheel, { passive: false });
 });
 onBeforeUnmount(() => {
-  endGesture();
+  resetInput();
   cancelAnimationFrame(raf);
   observer?.disconnect();
   runner?.stop();
@@ -342,10 +343,7 @@ watch(
 watch(
   () => props.play,
   play => {
-    if (!play) {
-      endGesture();
-      pointer = { ...NO_POINTER };
-    }
+    if (!play) resetInput();
   },
 );
 
@@ -366,6 +364,7 @@ watch(inject(PIXEL_RATIO)!, () => runner?.resize(size()), { flush: 'post' });
     @pointermove="move"
     @pointerup="up"
     @pointercancel="up"
+    @lostpointercapture="up"
     @pointerleave="leave"
     @dblclick="dbl"
   >
