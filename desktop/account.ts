@@ -96,16 +96,29 @@ export function createAccount(services: Services): AccountSession {
       'base64',
     );
   }
-  async function open(record: string, format: RegExp): Promise<string> {
+  async function open(record: string, format: RegExp): Promise<string | undefined> {
+    let result: string;
     try {
-      const { result } = await safeStorage.decryptStringAsync(Buffer.from(record, 'base64'));
+      result = (await safeStorage.decryptStringAsync(Buffer.from(record, 'base64'))).result;
+    } catch (error) {
+      // Electron distinguishes a lost key from temporary failures only by message.
+      // Keep the sign-in on a locked keychain or an unrecognized failure.
+      if (
+        error instanceof Error &&
+        error.message ===
+          'Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.'
+      )
+        return undefined;
+      throw Error('Could not open the saved account.');
+    }
+    try {
       const data = JSON.parse(result);
       if (data.api === api && typeof data.value === 'string' && format.test(data.value))
         return data.value;
     } catch {
-      // A vault or parse error can include the value that failed.
+      // A different key can also yield unreadable text. Never expose it in a parse error.
     }
-    throw Error('Could not open the saved account.');
+    return undefined;
   }
 
   function forget({ token, device }: Sealed) {
@@ -113,23 +126,33 @@ export function createAccount(services: Services): AccountSession {
     if (token && read().token === token) writeState(file, { device });
   }
 
-  async function request(url: URL, current: Sealed, init?: RequestInit) {
+  async function readSession() {
+    const sealed = read();
+    if (!sealed.token) return;
+    await checkStorage();
+    const token = await open(sealed.token, hex);
+    if (token) return { sealed, token };
+    forget(sealed);
+  }
+
+  async function request(
+    url: URL,
+    current: Awaited<ReturnType<typeof readSession>>,
+    init?: RequestInit,
+  ) {
     const headers = new Headers(init?.headers);
     for (const name of ['authorization', 'cookie', 'host', 'proxy-authorization'])
       headers.delete(name);
-    if (current.token) {
-      await checkStorage();
-      headers.set('authorization', 'Bearer ' + (await open(current.token, hex)));
-    }
+    if (current) headers.set('authorization', 'Bearer ' + current.token);
     const response = await fetch(url, { ...init, headers, redirect: 'error' });
-    if (response.status === 401) forget(current);
+    if (response.status === 401 && current) forget(current.sealed);
     return response;
   }
 
   return {
     async state() {
-      const current = read();
-      if (!current.token) return { signedIn: false, features: [] };
+      const current = await readSession();
+      if (!current) return { signedIn: false, features: [] };
       return accountState(
         await request(accountUrl(api, '/v1/me'), current, { signal: AbortSignal.timeout(15000) }),
       );
@@ -154,17 +177,17 @@ export function createAccount(services: Services): AccountSession {
     async signOut() {
       pending?.abort();
       pending = undefined;
-      const current = read();
-      if (!current.token) return;
+      const current = await readSession();
+      if (!current) return;
       const response = await request(new URL('/auth/sign-out', api), current, {
         method: 'POST',
         signal: AbortSignal.timeout(15000),
       });
-      if (response.status === 204) forget(current);
+      if (response.status === 204) forget(current.sealed);
       else if (response.status !== 401) throw Error('Could not sign out. Try again.');
     },
     async fetch(path, init) {
-      return request(accountUrl(api, path), read(), init);
+      return request(accountUrl(api, path), await readSession(), init);
     },
   };
 }
