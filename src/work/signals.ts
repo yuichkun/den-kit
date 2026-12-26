@@ -4,6 +4,13 @@ import type { NodeId, PatchDocument, PortRef } from './schema.ts';
 
 export type SignalKind = 'audio' | 'control' | 'gate';
 
+// Only this input carries the source signal through these modules.
+const signalInput = new Map([
+  ['kit.voiceMix', 'in'],
+  ['kit.tremolo', 'in'],
+  ['den.sampleAndHold', 'input'],
+]);
+
 /** Some modules, such as Multiply, can carry either a sound or a number. */
 export function signalKinds(doc: PatchDocument, catalog: Catalog) {
   function output(ref: PortRef): SignalKind | 'inputs' {
@@ -12,7 +19,7 @@ export function signalKinds(doc: PatchDocument, catalog: Catalog) {
     const port = catalog.output(n, ref.port);
     if (port?.type === 'gate') return 'gate';
     const category = catalog.find(n.type)?.category;
-    if (n.type === 'kit.voiceMix' || n.type === 'kit.tremolo') return 'inputs';
+    if (signalInput.has(n.type)) return 'inputs';
     if (
       n.type === 'kit.voiceIn' ||
       n.type === 'kit.mtof' ||
@@ -30,12 +37,13 @@ export function signalKinds(doc: PatchDocument, catalog: Catalog) {
     return category === 'math' ? 'inputs' : 'audio';
   }
 
-  // Propagate from sounds through math once, including feedback through History.
+  // Follow sound through the patch once, including feedback through History.
   const next = new Map<NodeId, NodeId[]>();
   const pending: NodeId[] = [];
   for (const { from, to } of Object.values(doc.edges)) {
     const target = doc.nodes[to.node]?.type;
-    if ((target === 'kit.voiceMix' || target === 'kit.tremolo') && to.port !== 'in') continue;
+    const input = target && signalInput.get(target);
+    if (input && to.port !== input) continue;
     const kind = output(from);
     if (kind === 'audio') pending.push(to.node);
     if (kind === 'inputs') {

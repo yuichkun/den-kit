@@ -173,6 +173,40 @@ describe('sound outputs when hearing a part alone', () => {
     expect(Math.sqrt(held.reduce((sum, v) => sum + v * v, 0) / held.length)).toBeGreaterThan(0.05);
   });
 
+  it('hears an oscillator through Sample & Hold but not a sampled LFO', async () => {
+    const held = (source: string) =>
+      part(
+        'pad',
+        ['hold'],
+        { op: 'addNode', node: { id: 'hold', type: 'den.sampleAndHold' } },
+        {
+          op: 'addNode',
+          node: { id: 'clock', type: 'den.oscillator', values: { frequency: 6000 } },
+        },
+        { op: 'addNode', node: { id: 'pulse', type: 'kit.compare' } },
+        { op: 'connect', from: { node: 'clock', port: 'out' }, to: { node: 'pulse', port: 'a' } },
+        {
+          op: 'connect',
+          from: { node: 'pulse', port: 'out' },
+          to: { node: 'hold', port: 'trigger' },
+        },
+        { op: 'connect', from: { node: source, port: 'out' }, to: { node: 'hold', port: 'input' } },
+        {
+          op: 'connect',
+          from: { node: 'hold', port: 'out' },
+          to: { node: 'filter1', port: 'input' },
+          replace: true,
+        },
+      );
+    const warns = (node: string) =>
+      generate(held(node), catalog, { solo: ['tone1'] }).issues.some(i => i.code === 'solo-silent');
+    expect(warns('lfo1')).toBe(true);
+    expect(warns('osc1')).toBe(false);
+    const [left, right] = await play(held('osc1'), true);
+    expect(left!.some(v => Math.abs(v) > 0.5)).toBe(true);
+    expect(left!.every((v, i) => v === right![i])).toBe(true);
+  });
+
   it('keeps both channels silent when only the LFO is running', async () => {
     const audio = await play(part('pad', vibrato), true, []);
     for (const channel of audio) expect(channel.every(v => v === 0)).toBe(true);
