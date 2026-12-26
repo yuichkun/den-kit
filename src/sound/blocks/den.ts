@@ -590,8 +590,8 @@ export const denBlocks: NodeDef[] = [
     ],
     inputs: [
       ...stereoIn,
-      audio('sidechainLeft', 'SC L', { fallback: 'left' }),
-      audio('sidechainRight', 'SC R', { fallback: 'sidechainLeft' }),
+      audio('sidechainLeft', 'SC L', { fallback: 'left', preferConnected: 'sidechainRight' }),
+      audio('sidechainRight', 'SC R', { fallback: 'right', preferConnected: 'sidechainLeft' }),
       ctl('thresholdDb', -18, -120, 24, { unit: 'dB', uiMin: -60, uiMax: 0, roles: ['threshold'] }),
       ctl('ratio', 4, 1, 100, { unit: 'ratio', scale: 'log', uiMax: 20 }),
       ctl('kneeDb', 6, 0, 48, { unit: 'dB' }),
@@ -717,7 +717,9 @@ export const denBlocks: NodeDef[] = [
     config: [num('maxDelaySeconds', 2, 0.01, 8)],
     inputs: [
       audio('left', 'L'),
-      audio('right', 'R', { doc: 'Unconnected: silence, so a mono source bounces.' }),
+      audio('right', 'R', {
+        doc: 'Leave this empty to hear the mono sound in the center and the first echo on the left.',
+      }),
       sec('timeSeconds', 0.3, 8, { uiMax: 2, roles: ['time'] }),
       ctl('feedback', 0.4, -0.95, 0.95, { unit: 'ratio', roles: ['feedback'] }),
       unit('mix', 0.35, { roles: ['mix'] }),
@@ -731,7 +733,18 @@ export const denBlocks: NodeDef[] = [
       memoryBytes: (c, sr) => delayBytes(Number(c.maxDelaySeconds), sr),
       call: {
         args: ['left', 'right', { object: ['timeSeconds', 'feedback', 'mix', 'bypass', 'reset'] }],
-        returns: { left: 'left', right: 'right', timingRejected: 'timingRejected' },
+        returns: {
+          left: 'left',
+          right: (result, input, connected) => {
+            if (connected('right')) return `${result}.right`;
+            // Keep the right delay line silent at the input. Only the dry mix needs L on both sides.
+            const left = input('left');
+            const dryOnly = `${input('bypass')}.or(${result}.timingRejected)`;
+            const dry = `${left}.mul(f32(1).sub(${input('mix')}.clamp(0, 1)))`;
+            return `select(${dryOnly}, ${left}, ${dry}.add(${result}.right))`;
+          },
+          timingRejected: 'timingRejected',
+        },
       },
     },
   },

@@ -191,9 +191,10 @@ export const denHelp: Record<string, ModuleHelp> = {
       'Compress, expand, gate or duck a stereo signal. Use the sidechain to let another sound control its level.',
     tip: 'Choose duck and send bass to the main input and kick to SC L. Adjust release so the bass returns in time with the beat.',
     inputs: {
-      sidechainLeft: 'Connect a sound here to control the level of the main signal.',
+      sidechainLeft:
+        'Connect a sound here to control the level. Leave both SC inputs empty to follow L and R.',
       sidechainRight:
-        'Connect the right side of a stereo control signal. Leave it empty for a mono sidechain.',
+        'Connect the right side of a stereo sidechain. A single sidechain cable controls both channels.',
       thresholdDb: 'Choose the level where the effect starts to act.',
       ratio: 'Turn up for stronger compression or expansion. Gate and duck ignore ratio.',
       kneeDb:
@@ -237,7 +238,6 @@ export const denHelp: Record<string, ModuleHelp> = {
     summary: 'Bounces echoes between left and right.',
     tip: 'Connect a mono sound to L only, then connect both outputs. Raise feedback to hear the repeats alternate sides.',
     inputs: {
-      right: 'Leave this empty for a mono sound to start on the left.',
       timeSeconds: 'Set the gap between echoes.',
       feedback:
         'Move away from zero for more repeats. Negative feedback flips the polarity on each pass.',

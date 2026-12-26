@@ -86,8 +86,17 @@ export interface PortDef {
   hidden?: boolean;
   /** Unconnected → use this other input's signal (e.g. right falls back to left). */
   fallback?: PortId;
+  /** A cable on this input takes precedence over the fallback (a mono sidechain). */
+  preferConnected?: PortId;
   /** A gate input fed by several copies (a thick cable) is on while any copy is; `all`: only while every copy is (a voice is done when all its copies are). */
   merge?: 'all';
+}
+
+/** Which signal an empty input uses, given the cables on this instance. */
+export function fallbackPort(port: PortDef, connected: (id: PortId) => boolean) {
+  return port.preferConnected && connected(port.preferConnected)
+    ? port.preferConnected
+    : port.fallback;
 }
 
 export interface ConfigDef {
@@ -114,11 +123,18 @@ export interface ConfigDef {
   doc?: string;
 }
 
+/** An output computed from den's result and the expressions passed to tick. */
+type DenOutput = (
+  result: string,
+  input: (id: PortId) => string,
+  connected: (id: PortId) => boolean,
+) => string;
+
 export interface CallSpec {
   /** Positional args by port id, or one object arg whose fields are port ids. */
   args: ReadonlyArray<PortId | { object: readonly PortId[] }>;
-  /** A scalar return becomes this output port; a record maps output port → record field, or to two fields for their mean. */
-  returns: PortId | Readonly<Record<PortId, string | readonly [string, string]>>;
+  /** A scalar becomes this output port. A record maps each port to a field, a pair to average, or an expression. */
+  returns: PortId | Readonly<Record<PortId, string | readonly [string, string] | DenOutput>>;
 }
 
 export interface DenBinding {

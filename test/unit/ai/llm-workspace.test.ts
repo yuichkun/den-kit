@@ -195,6 +195,24 @@ describe('LlmWorkspace', () => {
     expect((await ws.call('kit_list_blocks', { category: 'nope' })).success).toBe(false);
   });
 
+  it('describes which input feeds an empty Dynamics sidechain', async () => {
+    const { ws } = workspace();
+    const result = await ws.call('kit_describe_block', { type: 'den.dynamics' });
+    expect(JSON.parse(result.text).inputs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'right', unconnected: 'uses left' }),
+        expect.objectContaining({
+          id: 'sidechainLeft',
+          unconnected: 'uses sidechainRight if connected, otherwise left',
+        }),
+        expect.objectContaining({
+          id: 'sidechainRight',
+          unconnected: 'uses sidechainLeft if connected, otherwise right',
+        }),
+      ]),
+    );
+  });
+
   it('kit_apply_ops is checked on a copy, compiled, then lands on the live patch at once as one step', async () => {
     const { ws, compiles, landed, state } = workspace();
     const r = await ws.call('kit_apply_ops', {

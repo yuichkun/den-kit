@@ -2,7 +2,7 @@
 // The patch's inspector: what the selected module is and does, its label, copies
 // (×N), inputs, part, face and My parts actions, or what several selected modules share.
 import { computed, ref, watch } from 'vue';
-import { isParamInput, type ConfigDef, type PortDef } from '../work/catalog.ts';
+import { fallbackPort, isParamInput, type ConfigDef, type PortDef } from '../work/catalog.ts';
 import { publishedInputs } from '../work/bindings.ts';
 import { isPluginOnly, type ConfigValue, type PatchEdge } from '../work/schema.ts';
 import {
@@ -128,6 +128,7 @@ const inputGroups = computed(() => {
         p,
         words,
         cable,
+        fallback: fallbackPort(p, id => incoming.has(id)),
         removeControl,
         editable,
         glide: editable && session.catalog.canGlide(n, p),
@@ -752,7 +753,7 @@ function updateMine() {
           <span v-if="group.glide" class="column glide">Glide</span>
           <span v-if="group.target" class="column target">{{ node.inside ? 'Part' : 'UI' }}</span>
           <div
-            v-for="{ p, words, cable, removeControl, editable, glide } in group.rows"
+            v-for="{ p, words, cable, fallback, removeControl, editable, glide } in group.rows"
             v-labelled
             :key="p.id"
             class="row"
@@ -861,8 +862,8 @@ function updateMine() {
             <span v-else class="muted fallback">{{
               p.binding
                 ? `follows ${p.binding}`
-                : p.fallback
-                  ? `uses ${p.fallback}`
+                : fallback
+                  ? `uses ${fallback}`
                   : usedPart && p.role === 'audio'
                     ? 'not connected'
                     : p.role === 'audio'
