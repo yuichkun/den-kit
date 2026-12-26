@@ -22,10 +22,10 @@ beforeAll(async () => {
 const SR = 48000;
 /** MIDI is applied at render-quantum boundaries: the sample where an event at `t` s acts. */
 const quantum = (t: number) => Math.floor(Math.round(t * SR) / 128) * 128;
-const midi = (t: number, type: 'noteOn' | 'noteOff', note: number) => ({
+const midi = (t: number, type: 'noteOn' | 'noteOff', note: number, velocity = 100) => ({
   name: 'midi',
   atSample: Math.round(t * SR),
-  payload: { type, note, velocity: type === 'noteOn' ? 100 : 0, channel: 0 },
+  payload: { type, note, velocity: type === 'noteOn' ? velocity : 0, channel: 0 },
 });
 
 async function render(doc: PatchDocument, events: ReturnType<typeof midi>[], seconds: number) {
@@ -140,6 +140,41 @@ describe('a note that takes a sounding voice', () => {
     // Without the fade: 0.044, 40 times the playing step.
     expect(taken.first).toBeLessThanOrEqual(playing(x, at).first * 1.25);
   });
+
+  it.each([
+    { name: 'Bass', patch: () => starter('bass', catalog), soft: 40, hard: 112 },
+    {
+      name: 'Contour',
+      patch: () => WORKS.find(w => w.id === 'acid')!.build(catalog),
+      soft: 1,
+      hard: 2,
+    },
+  ])(
+    '$name: a legato change in velocity is smooth in both directions',
+    async ({ patch, soft, hard }) => {
+      const events = [
+        midi(0.01, 'noteOn', 40, soft),
+        midi(0.5, 'noteOn', 47, hard),
+        midi(0.8, 'noteOff', 47),
+      ];
+      const doc = patch();
+      const x = await render(doc, events, 1);
+      const direct = await render(
+        edit(doc, [{ op: 'setConfig', node: 'voice1', key: 'fade', value: false }]),
+        events,
+        1,
+      );
+      for (const at of [quantum(0.5), quantum(0.8)]) {
+        const normal = playing(x, at).first;
+        expect(normal).toBeGreaterThan(0);
+        expect(steps(x, ...around(at)).first).toBeLessThanOrEqual(normal * 1.25);
+        // With fade off the new velocity applies at once. The ramp reaches that same level.
+        const end = around(at)[1];
+        expect(x.subarray(at, end)).not.toEqual(direct.subarray(at, end));
+        expect(x.subarray(end, end + 128)).toEqual(direct.subarray(end, end + 128));
+      }
+    },
+  );
 
   it('poly, a fifth note on four voices (Pad): the stolen voice fades instead of cutting', async () => {
     const doc = edit(starter('pad', catalog), [
