@@ -51,8 +51,6 @@ const SOUND_READS_AT_ONCE = 3;
 
 export interface LoadInfo {
   values: Record<string, number>;
-  /** AudioParams the load sets at once, including gates, pitch in steps and parameters with glide off. */
-  stepped?: readonly string[];
   voices: boolean;
   audioIn: boolean;
   probes: number;
@@ -104,7 +102,7 @@ interface Live {
   master: GainNode;
   /** Its context's input bus: what an effect hears goes in there. */
   input: GainNode;
-  /** Sounds whose first chunk has yet to be sent, and chunks the processor has yet to acknowledge. */
+  /** Sounds whose last chunk has yet to be sent, and chunks the processor has yet to acknowledge. */
   pending: Map<AssetLoad, () => void>;
   reading: number;
   inFlight: number;
@@ -596,20 +594,24 @@ export class AudioEngine {
       if (this.loading === load) live.renderDeadline = performance.now() + 3000;
       this.wakeTransfers(live);
     });
+    // A muted gain does not keep an early one-shot out of the patch's delay lines.
+    node.events.kitStartSamplers?.emit({ value: 0 } as never);
+    for (const [name, value] of Object.entries(info.values))
+      this.applyParam(live, name, value, true);
     this.sendAssets(live, info.assets ?? []);
 
-    // Channels can arrive in different blocks. Trigger held Samplers together
-    // after the first round, then let the silent processor render before the fade.
+    // A negative rate starts from the last frame. Wait for every chunk, then
+    // let the processor render silently before starting the Samplers together.
     let rendered: { at: number; assets: LoadInfo['assets'] } | undefined;
     for (;;) {
       const wanted = this.loading === load && this.ctx === ctx;
       if (wanted && !live.pending.size && !live.inFlight) {
         if (!rendered || rendered.assets !== info.assets) {
-          node.events.kitStartSamplers?.emit({ value: 1 } as never);
           rendered = { at: ctx.currentTime + 256 / ctx.sampleRate, assets: info.assets };
           live.renderDeadline = performance.now() + 3000;
         }
-        if (ctx.state !== 'running' || ctx.currentTime >= rendered.at) break;
+        // A host can install a sound while stopped. A suspended browser load must be retryable.
+        if (ctx.state === 'running' ? ctx.currentTime >= rendered.at : hosted) break;
       }
       // A read has its own deadline. Time the device only while waiting for audio to render.
       const late =
@@ -627,6 +629,7 @@ export class AudioEngine {
       }
       await wait(late ? 50 : 4);
     }
+    node.events.kitStartSamplers?.emit({ value: 1 } as never);
     this.attachProbes(node, info.probes);
     const now = ctx.currentTime,
       fade = this.options.crossfadeMs / 1000;
@@ -637,9 +640,6 @@ export class AudioEngine {
     this.loading = null;
     this.wakeTransfers(live);
     if (previous) this.wakeTransfers(previous);
-    // The node was made with the values the load began with; knobs may have moved since.
-    for (const [name, value] of Object.entries(info.values))
-      this.applyParam(live, name, value, !!info.stepped?.includes(name));
     // Send held notes once the new node has started, including keys pressed while it was loading.
     if (info.voices)
       for (const [note, presses] of this.held)
@@ -798,7 +798,7 @@ export class AudioEngine {
     if (this.current?.ctx !== old) await old?.close().catch(() => {});
   }
 
-  /** A new value for an AudioParam: `stepped` (see LoadInfo) sets it at once, anything else glides to it. */
+  /** A new value for an AudioParam: `stepped` sets it at once, anything else glides to it. */
   setParam(name: string, value: number, stepped = false) {
     this.retryAfterChange();
     if (this.current) {
@@ -806,7 +806,11 @@ export class AudioEngine {
         this.applyParam(live, name, value, stepped);
       this.current.info.values[name] = value;
     }
-    if (this.loading) this.loading.info.values[name] = value;
+    if (this.loading) {
+      this.loading.info.values[name] = value;
+      // The incoming node is silent. It needs the latest gates and rates before the common start.
+      if (this.loading.live) this.applyParam(this.loading.live, name, value, true);
+    }
   }
   private applyParam(live: Live, name: string, value: number, stepped: boolean) {
     const param = live.node.params[name];
@@ -897,16 +901,11 @@ export class AudioEngine {
         const streams = due.map(l =>
           streamAudio(audio ?? null, l.kind as 'left' | 'right', l.capacity ?? MIN_ASSET_FRAMES),
         );
-        for (let first = true; current(); first = false) {
+        while (current()) {
           const chunks = streams.map(s => s.next());
           if (chunks.every(c => c.done)) break;
-          // A processor receives only first chunks until it takes over. Check and
-          // reserve room in one turn, even when several transfers wake on one ack.
-          while (
-            current() &&
-            ((!first && this.loading?.live === live) ||
-              live.inFlight + due.length > ASSET_CHUNKS_IN_FLIGHT)
-          )
+          // Reserve room in the same turn, even when several transfers wake on one ack.
+          while (current() && live.inFlight + due.length > ASSET_CHUNKS_IN_FLIGHT)
             await new Promise<void>(resolve => live.waiting.push(resolve));
           if (!current()) break;
           chunks.forEach((chunk, index) => {
@@ -920,10 +919,10 @@ export class AudioEngine {
               throw error;
             }
           });
-          live.pending.delete(load);
           // Give every other ready sound a turn before sending this one's next pair.
           await Promise.resolve();
         }
+        live.pending.delete(load);
       };
       this.settling(
         send().catch(error => {

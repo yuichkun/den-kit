@@ -1705,7 +1705,6 @@ export class KitSession {
     try {
       await this.engine.load(artifact, {
         values: { ...g.values },
-        stepped: steppedParams(g),
         voices: !!g.voices,
         audioIn: g.audioIn,
         probes: g.probes.length,

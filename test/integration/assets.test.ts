@@ -317,6 +317,52 @@ describe('a sampler plays an audio asset', () => {
     expect(currentAssets(other, catalog, g2)[0]!.path).toBe('assets/other.wav');
   });
 
+  it('keeps one-shots out of effects until the shared start, including a reverse sound', async () => {
+    const doc = await work([
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      ...['kitWaiting', 'kitStart'].flatMap((id, i): Intent[] => [
+        {
+          op: 'addNode',
+          node: {
+            id,
+            type: 'den.samplePlayer',
+            config: { sound: 'assets/tone.wav', loop: false },
+            values: { gate: true, rate: i ? -1 : 1 },
+          },
+        },
+        wire(id + '.out', i ? 'out1.right' : 'out1.left'),
+      ]),
+    ]);
+    const g = generate(doc, catalog);
+    const { processor } = evaluate(g.source, registry);
+    const sound = ramp(48000, 0.01, 0.02);
+    const chunks = audioChunks(
+      { numberOfChannels: 1, length: sound.length, getChannelData: () => sound },
+      'left',
+      MIN_ASSET_FRAMES,
+    );
+    const start = 50;
+    const result = await renderOffline(processor, {
+      sampleRate: 48000,
+      duration: 1.2,
+      params: params(g.values),
+      messages: [
+        { name: 'kitStartSamplers', payload: { value: 0 }, atQuantum: 0 },
+        ...chunks.flatMap((payload, k) =>
+          g.assets.map(slot => ({ name: slot.event, payload, atQuantum: 1 + 10 * k })),
+        ),
+        { name: 'kitStartSamplers', payload: { value: 1 }, atQuantum: start },
+      ],
+    });
+    for (const [i, channel] of result.outputs.main!.entries()) {
+      // Even a muted node can leave a second copy of a burst in a downstream delay.
+      expect(channel.subarray(0, start * 128).every(v => v === 0)).toBe(true);
+      const heard = channel.subarray(start * 128);
+      expect(sound.every((sample, k) => heard[i ? sound.length - 1 - k : k] === sample)).toBe(true);
+      expect(heard.subarray(sound.length).every(v => v === 0)).toBe(true);
+    }
+  });
+
   it('a sound that arrives while its gate is on plays from its start', async () => {
     const doc = await work([
       {
