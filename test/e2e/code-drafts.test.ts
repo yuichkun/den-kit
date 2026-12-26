@@ -3,6 +3,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import type { CommitOptions } from '../../src/work/history.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -20,24 +21,27 @@ const mk = (expr: string) =>
 const notice = '[data-testid=code-notice]';
 const action = (name: string) => `${notice} button[data-action=${name}]`;
 
-async function openCodebox() {
+async function openCodebox(options: CommitOptions = {}) {
   const { page, errors } = await openKit(h);
   await waitCompiled(page);
   await kit(
     page,
-    (k, code) =>
-      k.commit([
-        {
-          op: 'addNode',
-          node: {
-            id: 'box1',
-            type: 'kit.codebox',
-            pos: { x: 0, y: 600 },
-            code,
+    (k, { code, options }) =>
+      k.commit(
+        [
+          {
+            op: 'addNode',
+            node: {
+              id: 'box1',
+              type: 'kit.codebox',
+              pos: { x: 0, y: 600 },
+              code,
+            },
           },
-        },
-      ]),
-    mk('i.in.mul(0.5)'),
+        ],
+        options,
+      ),
+    { code: mk('i.in.mul(0.5)'), options },
   );
   await page.waitForTimeout(300);
   await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
@@ -275,6 +279,35 @@ describe('when the object being edited leaves the work', () => {
     assert.equal(await page.locator(notice).count(), 0);
     await source.press('ControlOrMeta+Enter');
     assert.equal(await docCode(page), edit);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('keeps the draft off a replacement when the original AI request continues', async () => {
+    const request = { author: { kind: 'ai-llm', take: 'create' }, group: 'create' } as const;
+    const { page, source, errors } = await openCodebox(request);
+    const saved = await docCode(page);
+    await source.fill(mk('i.in.mul(3)'));
+    await replaceCodebox(page, saved);
+    assert.ok(await page.locator(notice).isVisible());
+    // The first request moves to the top of Undo, but its add predates the replacement.
+    await kit(
+      page,
+      (k, options) => k.commit([{ op: 'move', node: 'box1', pos: { x: 50, y: 600 } }], options),
+      request,
+    );
+    assert.equal(await kit(page, k => k.history.peek().group), request.group);
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await docCode(page), saved);
+    assert.ok(await page.locator(notice).isVisible());
+    // The replacement leaves a full stack before the older add.
+    await kit(page, k => {
+      k.history.limit = 2;
+      k.commit([{ op: 'move', node: 'box1', pos: { x: 60, y: 600 } }]);
+    });
+    assert.ok(await page.locator(notice).isVisible());
+    await kit(page, k => k.commit([{ op: 'move', node: 'box1', pos: { x: 70, y: 600 } }]));
+    assert.ok(await page.locator(notice).isVisible());
     assert.deepEqual(errors, []);
     await page.close();
   });

@@ -1,6 +1,7 @@
 // Find the object that owns a code draft across changes to the work.
 import { computed, watch } from 'vue';
 import type { Transaction } from '../work/history.ts';
+import type { ResolvedOp } from '../work/ops.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { useSession } from './context.ts';
 
@@ -9,14 +10,23 @@ export function useCodeTarget<T>(id: string, find: (doc: PatchDocument) => T | u
   const { doc, history } = useSession();
   const work = doc.value.id;
   const target = computed(() => (doc.value.id === work ? find(doc.value) : undefined));
-  const added = (step: Transaction) =>
-    step.ops.findLast(op =>
-      op.op === 'addNode' ? op.node.id === id : op.op === 'addElement' && op.element.id === id,
-    );
+  // An AI request can move to the top of Undo without moving the revision of its add.
+  // Redo gives its operations one revision, so the last matching add wins a tie.
+  type Addition = { op: ResolvedOp; revision: number } | undefined;
+  function latest(add: Addition, step: Transaction): Addition {
+    for (let i = 0; i < step.ops.length; i++) {
+      const op = step.ops[i]!;
+      if (op.op !== 'addNode' && op.op !== 'addElement') continue;
+      if ((op.op === 'addNode' ? op.node.id : op.element.id) !== id) continue;
+      const revision = step.stamps?.[i] ?? step.baseRevision + 1;
+      if (!add || revision >= add.revision) add = { op, revision };
+    }
+    return add;
+  }
 
   // The oldest step can fall off a full history. Its add still counts until another replaces it.
   let oldest = history.entries()[0];
-  let earlier: ReturnType<typeof added>;
+  let earlier: Addition;
   watch(
     doc,
     () => {
@@ -27,20 +37,13 @@ export function useCodeTarget<T>(id: string, find: (doc: PatchDocument) => T | u
         steps.length === history.limit &&
         !steps.includes(oldest)
       )
-        earlier = added(oldest) ?? earlier;
+        earlier = latest(earlier, oldest);
       oldest = steps[0];
     },
     { flush: 'sync' },
   );
 
-  function addition() {
-    const steps = history.entries();
-    for (let i = steps.length - 1; i >= 0; i--) {
-      const op = added(steps[i]!);
-      if (op) return op;
-    }
-    return earlier;
-  }
+  const addition = () => history.entries().reduce<Addition>(latest, earlier)?.op;
   const original = addition();
   return computed(() => (target.value && addition() === original ? target.value : undefined));
 }
