@@ -1,8 +1,8 @@
-// Editing the control for a parameter and playing a pair of parameters from an XY pad.
+// Editing and playing plugin controls, including published parameters.
 import assert from 'node:assert/strict';
 import { after, before, it } from 'node:test';
 import type { Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { openKit, outputPeak, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
 before(async () => {
@@ -196,6 +196,50 @@ it('protects wired pads and leaves controls private to the patch out of the plug
   assert.ok(await inspector.getByLabel('Y axis', { exact: true }).isDisabled());
   assert.equal(await x.locator('option[value=local]').count(), 0);
   assert.equal(await x.locator('option[value=level], option[value=tone]').count(), 2);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+it('keeps a released Button silent through undo and redo after a long press', async () => {
+  const { page, errors } = await openKit(h);
+  await waitCompiled(page);
+  await page.evaluate(() => {
+    const kit = (window as any).__kit;
+    const result = kit.commit([
+      { op: 'addNode', node: { type: 'den.oscillator', id: 'tone' } },
+      {
+        op: 'addNode',
+        node: { type: 'ui.button', id: 'hold', panel: { x: 90, y: 90, w: 128, h: 64 } },
+      },
+      {
+        op: 'connect',
+        from: { node: 'tone', port: 'out' },
+        to: { node: 'gain1', port: 'in' },
+        replace: true,
+      },
+      { op: 'connect', from: { node: 'hold', port: 'out' }, to: { node: 'gain1', port: 'gain' } },
+    ]);
+    if (!result.ok) throw new Error(result.error.message);
+  });
+  await waitCompiled(page);
+  await page.getByTestId('view-ui').click();
+  const button = page.locator('[data-widget=hold] dk-toggle');
+  const steps = () => page.evaluate(() => (window as any).__kit.history.size);
+  const start = await steps();
+  await button.hover();
+  await page.mouse.down();
+  await page.waitForTimeout(1800);
+  assert.ok((await outputPeak(page)) > 0.1);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  assert.equal(await outputPeak(page), 0);
+  assert.equal(await steps(), start + 1);
+  for (const key of ['ControlOrMeta+KeyZ', 'ControlOrMeta+Shift+KeyZ']) {
+    await page.keyboard.press(key);
+    assert.equal(await steps(), key.includes('Shift') ? start + 1 : start);
+    assert.equal(await button.getAttribute('aria-pressed'), 'false');
+    assert.equal(await outputPeak(page), 0);
+  }
   assert.deepEqual(errors, []);
   await page.close();
 });

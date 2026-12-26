@@ -15,7 +15,7 @@ import type { AIState } from '../../host/ai.ts';
 import type { UpdateStatus } from '../../host/index.ts';
 import type { RequestMoment } from '../../ai/requests.ts';
 import { ASSETS, isContent, typeOfPath } from '../../work/files.ts';
-import { repeatedTarget, type Author, type Transaction } from '../../work/history.ts';
+import { holdsButton, repeatedTarget, type Author, type Transaction } from '../../work/history.ts';
 import { isStructural, type ResolvedOp } from '../../work/ops.ts';
 import type { PatchDocument } from '../../work/schema.ts';
 import type { PodStatus } from '../../workspace/pod-session.ts';
@@ -316,8 +316,11 @@ export function watchUsage(session: KitSession, usage: Usage, options: WatchOpti
   };
   const waitForDrag = () => {
     if (dragTimer) clearTimeout(dragTimer);
-    // After this long the history starts a new step for the next move.
-    dragTimer = setTimeout(endDrag, session.history.mergeWindowMs + 50);
+    const step = session.history.peek();
+    dragTimer =
+      step && holdsButton(step, session.doc.value.nodes)
+        ? null
+        : setTimeout(endDrag, session.history.mergeWindowMs + 50);
   };
   const requests = new Map<
     string,
@@ -339,6 +342,8 @@ export function watchUsage(session: KitSession, usage: Usage, options: WatchOpti
           return;
         }
         endDrag();
+        // A press may end after an intervening edit or a flush recorded its step.
+        if (step && step.id !== tx.id && usage.recordOfStep(step.id) !== undefined) return;
         const seq = tx.gesture && !tx.ops.some(isStructural) ? usage.reserve() : null;
         if (seq !== null) {
           drag = {
@@ -359,7 +364,6 @@ export function watchUsage(session: KitSession, usage: Usage, options: WatchOpti
         record(edit, 'person', tx.id);
         return;
       }
-      // Someone else's change ends the drag's step in the history.
       endDrag();
       if (author.kind === 'part') usage.tally('part_sets', tx.ops.length);
       if (author.kind !== 'ai-llm') return;
