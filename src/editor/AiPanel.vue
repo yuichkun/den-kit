@@ -15,7 +15,7 @@ import { attachmentsOf, type Attachment } from '../ai/attachments.ts';
 import type { LlmController } from '../ai/llm.ts';
 import AiStatus from './AiStatus.vue';
 import { useKeys, useSession } from './context.ts';
-import { offerEnter, sidebarTools, startScreenOpen } from './keys.ts';
+import { offerEnter, shortcutCode, sidebarTools, startScreenOpen } from './keys.ts';
 import { VIEW_LABELS, VIEW_TARGET, type SeenView } from '../ai/seeing.ts';
 import { sketchSummary, type SketchView } from '../ai/sketch.ts';
 import { takeSketch } from './sketch-send.ts';
@@ -273,7 +273,7 @@ function keydown(e: KeyboardEvent) {
   if (startScreenOpen()) return;
   if (e.isComposing || e.keyCode === 229) return; // Japanese input: Space converts, Enter confirms
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyK') {
+  if (mod && !e.altKey && !e.shiftKey && shortcutCode(e) === 'KeyK') {
     e.preventDefault();
     focus();
     return;

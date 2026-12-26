@@ -10,6 +10,10 @@ import { stopsSound } from '../screen/computer-keys.ts';
 
 type Claim = (e: KeyboardEvent) => boolean;
 
+/** Follow the layout's A–Z. Keep the physical key for other scripts and for symbols or dead keys from Option. */
+export const shortcutCode = (e: KeyboardEvent) =>
+  /^[a-z]$/i.test(e.key) ? `Key${e.key.toUpperCase()}` : e.code;
+
 /** An input method is composing: Esc cancels the conversion and Enter confirms it, so the key is not den-kit's. */
 export const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
 
@@ -77,9 +81,8 @@ export const codeEditorOpen = () =>
 
 // The keys the pen holds back. While the pen is in hand it only draws, as a click
 // on the patch or the plugin only draws: the keys that edit them (or open what
-// adds to them) reach neither view. A key matches as the views read it: a letter
-// by its physical key (`code`), the others by what they are (`key`), so the
-// keypad's Delete and arrows with Num Lock off count too; a bracket either way.
+// adds to them) reach neither view. Match letters with shortcutCode like the
+// views, brackets either way and navigation by key so the keypad counts too.
 // A modifier field: undefined means either way.
 type Chord = { code?: string; key?: string; mod?: boolean; shift?: boolean; alt?: boolean };
 const PEN_HOLDS: Chord[] = [
@@ -100,9 +103,10 @@ const PEN_HOLDS: Chord[] = [
 /** The pen is in hand and holds `e` back from the views (see PEN_HOLDS). */
 export function heldByPen(e: KeyboardEvent): boolean {
   const mod = e.metaKey || e.ctrlKey;
+  const code = shortcutCode(e);
   return PEN_HOLDS.some(
     c =>
-      ((c.code !== undefined && c.code === e.code) || (c.key !== undefined && c.key === e.key)) &&
+      ((c.code !== undefined && c.code === code) || (c.key !== undefined && c.key === e.key)) &&
       (c.mod === undefined || c.mod === mod) &&
       (c.shift === undefined || c.shift === e.shiftKey) &&
       (c.alt === undefined || c.alt === e.altKey),

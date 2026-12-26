@@ -34,7 +34,7 @@ import DataNotice from './DataNotice.vue';
 import { accountSettings } from './account-settings.ts';
 import { dataConsent } from './data-consent.ts';
 import { openedFiles } from './opened-files.ts';
-import { codeEditorOpen, composing } from './keys.ts';
+import { codeEditorOpen, composing, shortcutCode } from './keys.ts';
 import type { OpenedFile } from '../host/index.ts';
 
 const props = defineProps<{
@@ -425,12 +425,12 @@ const banner = computed(() => {
 
 // ⌘Z / ⇧⌘Z are the only undo controls, so they must work after touching a
 // slider, checkbox or menu; only text fields keep their own native undo (the AI prompt only while it has text).
-// Letter keys go by their physical key (e.code), so ⌥ and keyboard layouts do not matter.
 const TEXT_FIELD =
   'textarea, [contenteditable], input:not([type]), input[type=text], input[type=number], input[type=search]';
 function keys(e: KeyboardEvent) {
   if (starting.value) return; // the start screen has the keys
   const mod = e.metaKey || e.ctrlKey;
+  const code = shortcutCode(e);
   // In the AI prompt the view keys still work (no reaching for the mouse); in other text fields (code, names) they do not.
   const field = (e.target as HTMLElement).closest(TEXT_FIELD);
   // An inspector field that shows what the patch has (nothing typed since Enter) leaves the ⌘ keys (⌘Z, ⌥⌘E…) to the app, as in a design tool.
@@ -455,7 +455,7 @@ function keys(e: KeyboardEvent) {
     mod &&
     !e.altKey &&
     !e.shiftKey &&
-    e.code === 'KeyB' &&
+    code === 'KeyB' &&
     canToggleInspector.value &&
     !composing(e) &&
     !codeEditorOpen()
@@ -464,18 +464,18 @@ function keys(e: KeyboardEvent) {
     if (!e.repeat) toggleInspector();
     return;
   }
-  if (mod && !e.altKey && !e.shiftKey && e.code === 'KeyJ') {
+  if (mod && !e.altKey && !e.shiftKey && code === 'KeyJ') {
     e.preventDefault();
     if (noAI) entrance.value?.togglePopover();
     else aiShown.value = !aiShown.value;
     return;
   }
-  if (mod && !e.altKey && e.shiftKey && e.code === 'KeyK' && !focusMode.value && !composing(e)) {
+  if (mod && !e.altKey && e.shiftKey && code === 'KeyK' && !focusMode.value && !composing(e)) {
     e.preventDefault();
     if (!e.repeat) keyboardOpen.value = !keyboardOpen.value;
     return;
   }
-  if (mod && e.code === 'KeyE' && (e.altKey || !e.shiftKey)) {
+  if (mod && code === 'KeyE' && (e.altKey || !e.shiftKey)) {
     e.preventDefault();
     if (focusMode.value) return;
     if (e.altKey) switchView(view.value === 'ui' ? 'sound' : 'ui');
@@ -484,12 +484,12 @@ function keys(e: KeyboardEvent) {
     } else setEdit(!uiEdit.value);
     return;
   }
-  if (mod && e.shiftKey && !e.altKey && e.code === 'KeyF') {
+  if (mod && e.shiftKey && !e.altKey && code === 'KeyF') {
     e.preventDefault();
     void setFocus(!focusMode.value);
     return;
   }
-  if (mod && e.altKey && e.code === 'KeyN') {
+  if (mod && e.altKey && code === 'KeyN') {
     e.preventDefault();
     openNew();
     return;
@@ -502,13 +502,13 @@ function keys(e: KeyboardEvent) {
     !field.value &&
     !session.inking.value &&
     mod &&
-    (e.code === 'KeyZ' || e.code === 'KeyY');
+    (code === 'KeyZ' || code === 'KeyY');
   if (field && !settled && !emptyPrompt) return;
-  if (mod && e.code === 'KeyZ') {
+  if (mod && code === 'KeyZ') {
     e.preventDefault();
     if (e.shiftKey) session.redo();
     else session.undo();
-  } else if (mod && e.code === 'KeyY') {
+  } else if (mod && code === 'KeyY') {
     e.preventDefault();
     session.redo();
   } else if (e.key === 'Escape' && !e.defaultPrevented) {

@@ -26,6 +26,13 @@ const key = (
   }) as KeyboardEvent;
 
 describe('heldByPen', () => {
+  it('holds the letters that edit the view on an AZERTY keyboard', () => {
+    expect(heldByPen(key('KeyQ', { ctrl: true }, 'a'))).toBe(true);
+    expect(heldByPen(key('KeyA', { ctrl: true }, 'q'))).toBe(false);
+    expect(heldByPen(key('KeyZ', { alt: true }, 'w'))).toBe(true);
+    expect(heldByPen(key('KeyW', { alt: true }, 'z'))).toBe(false);
+  });
+
   it('holds back the keys that edit the selection or add to the view', () => {
     for (const e of [
       key('Backspace'),

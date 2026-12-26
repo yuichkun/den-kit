@@ -45,6 +45,7 @@ import {
   codeEditorOpen,
   composing,
   inspectorNavigation,
+  shortcutCode,
   startScreenOpen,
 } from './keys.ts';
 import InkLayer from './InkLayer.vue';
@@ -413,7 +414,7 @@ function selectAdded(ids: string[]) {
   session.select(ids);
 }
 // Shortcuts work after leaving the prompt without a click. Fields, inspector navigation
-// and open code editors keep their keys. Letters go by physical key (e.code).
+// and open code editors keep their keys.
 const ARROWS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
@@ -453,10 +454,11 @@ function onKey(e: KeyboardEvent) {
   )
     return;
   const mod = e.metaKey || e.ctrlKey;
+  const code = shortcutCode(e);
   if ((e.key === 'Delete' || e.key === 'Backspace') && !mod) {
     deleteSelection();
     e.preventDefault();
-  } else if (mod && !e.shiftKey && e.code === 'KeyA') {
+  } else if (mod && !e.shiftKey && code === 'KeyA') {
     e.preventDefault();
     session.select(
       Object.values(session.doc.value.nodes)
@@ -464,17 +466,17 @@ function onKey(e: KeyboardEvent) {
         .map(n => n.id),
     );
     selectedEdges.value = [];
-  } else if (mod && !e.shiftKey && e.code === 'KeyG') {
+  } else if (mod && !e.shiftKey && code === 'KeyG') {
     e.preventDefault();
     makePart();
-  } else if (mod && e.shiftKey && e.code === 'KeyG') {
+  } else if (mod && e.shiftKey && code === 'KeyG') {
     e.preventDefault();
     unpack();
-  } else if (mod && e.code === 'KeyC') copySelection(session);
-  else if (mod && e.code === 'KeyV') {
+  } else if (mod && code === 'KeyC') copySelection(session);
+  else if (mod && code === 'KeyV') {
     e.preventDefault();
     void paste(session);
-  } else if (mod && e.code === 'KeyD') {
+  } else if (mod && code === 'KeyD') {
     e.preventDefault();
     void duplicate(session);
   } else if (ARROWS[e.key] && !mod && !e.altKey) {
@@ -482,19 +484,16 @@ function onKey(e: KeyboardEvent) {
     const [x, y] = ARROWS[e.key]!;
     const step = e.shiftKey ? GRID * 4 : GRID;
     nudge(x * step, y * step);
-  } else if (e.shiftKey && !mod && e.code === 'Digit1') {
+  } else if (e.shiftKey && !mod && code === 'Digit1') {
     e.preventDefault();
     fit();
-  } else if (e.shiftKey && !mod && e.code === 'Digit0') {
+  } else if (e.shiftKey && !mod && code === 'Digit0') {
     e.preventDefault();
     void flow.zoomTo(1, { duration: 150 });
-  } else if (
-    mod &&
-    (e.key === '=' || e.key === '+' || e.code === 'Equal' || e.code === 'NumpadAdd')
-  ) {
+  } else if (mod && (e.key === '=' || e.key === '+' || code === 'Equal' || code === 'NumpadAdd')) {
     e.preventDefault();
     void flow.zoomIn({ duration: 150 });
-  } else if (mod && (e.key === '-' || e.code === 'Minus' || e.code === 'NumpadSubtract')) {
+  } else if (mod && (e.key === '-' || code === 'Minus' || code === 'NumpadSubtract')) {
     e.preventDefault();
     void flow.zoomOut({ duration: 150 });
   } else if (e.key === 'Escape') {
