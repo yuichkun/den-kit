@@ -227,6 +227,15 @@ describe('with an account', () => {
     reread(here);
   });
 
+  it('does not copy an account yes to an unanswered device when a session ends during a save', () => {
+    const e = env();
+    const before = accountSays(signedIn(nothingKept()), yes, e, 1);
+    const here = answered(signedOut(before, e), { usage: true, crashes: false }, e, before.account);
+    expect(stateOf(here)).toEqual({ is: 'asking', unconfirmed: true });
+    expect(here.install).toBeNull();
+    reread(here);
+  });
+
   it('turns off in the device answer what is turned off while signed in, and turns nothing on there', () => {
     const e = env();
     const device = answered(nothingKept(), { usage: true, crashes: false }, e);

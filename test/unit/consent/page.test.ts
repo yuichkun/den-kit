@@ -466,6 +466,60 @@ describe('with an account', () => {
     expect(api.to('/v1/consent')).toEqual([]);
   });
 
+  for (const expires of [false, true])
+    for (const off of ['usage', 'crashes'] as const)
+      it(`keeps ${off} off when the session ${expires ? 'expires' : 'starts'} during a change to the other switch`, async () => {
+        const { open, storage, api } = device();
+        const { consent, account } = open();
+        const oneOff = { ...yes, [off]: false };
+        await consent.set(expires ? oneOff : yes);
+        api.state.consent = expires ? answer(true, true) : answer(oneOff.usage, oneOff.crashes);
+        if (expires) {
+          api.state.signedIn = true;
+          await account.state();
+        }
+        await settle();
+        expect(await consent.state()).toMatchObject({
+          usage: { install: expect.any(String) },
+          crashes: true,
+        });
+
+        // The host is still saving the choice when it learns about the change of session.
+        let resume!: () => void;
+        const paused = new Promise<void>(resolve => (resume = resolve));
+        const write = storage.write;
+        storage.write = async (key, value) => {
+          if (key === CONSENT_KEY) await paused;
+          await write(key, value);
+        };
+        const saving = consent.set({ usage: off === 'usage', crashes: off === 'crashes' });
+        await settle();
+        api.state.signedIn = !expires;
+        await account.state();
+        await settle();
+        expect(await consent.state()).toMatchObject({
+          of: expires ? 'device' : 'account',
+          ...(off === 'usage' ? { usage: null } : { crashes: false }),
+        });
+        resume();
+        await saving;
+        await settle();
+        expect(await consent.state()).toMatchObject({ usage: null, crashes: false });
+        expect(await consent.run()).toBeNull();
+        expect(api.state.consent).toEqual(answer(expires, expires));
+        const again = open();
+        await again.consent.state();
+        await settle();
+        expect(await again.consent.state()).toMatchObject({ usage: null, crashes: false });
+        expect(again.crashes).toEqual([false]);
+        // A fresh, explicit yes with no intervening change still takes effect.
+        await again.consent.set(yes);
+        await settle();
+        expect(await again.consent.run()).not.toBeNull();
+        expect(again.crashes.at(-1)).toBe(true);
+        expect(api.state.consent).toEqual(answer(true, true));
+      });
+
   it('gives the account the answer of the device when the person signs in and the account has none', async () => {
     const { open, api, kept } = device();
     const { consent, account } = open();

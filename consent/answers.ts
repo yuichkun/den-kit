@@ -244,19 +244,22 @@ const forgetSent = (kept: Kept): Kept =>
 export function answered(kept: Kept, choice: DataChoice, env: Env, basis = kept.account): Kept {
   const first = !inForce(kept);
   let given: Answer = { usage: choice.usage, crashes: choice.crashes, version: CONSENT_VERSION };
-  // A read can finish while the choice is being saved. Honor a concurrent no, except when the
-  // service has just confirmed our own previous edit.
+  // A sign-in or read can finish while the choice is being saved. Honor a newly learned no,
+  // except when the service has just confirmed our own previous edit.
   const current = kept.account;
   if (
     current &&
     current.is !== 'unknown' &&
-    basis &&
-    (basis.is === 'unknown' ||
+    (!basis ||
+      basis.is === 'unknown' ||
       (basis.updatedAt !== current.updatedAt &&
         !(basis.is === 'unsent' && sameAnswer(basis.answer, current.answer))))
   )
     given = both(given, current.answer);
-  const device = !kept.account || first ? given : keepOff(kept.device, given);
+  // A choice made against the account can only turn things off on this device, even if
+  // the session ended before the save finished. Never copy an account yes to the device.
+  const wasAccount = basis && basis.is !== 'unknown' && usable(basis.answer);
+  const device = wasAccount || (current && !first) ? keepOff(kept.device, given) : given;
   const next = settle(
     {
       ...kept,
