@@ -12,7 +12,8 @@
 //   note that starts on a voice that is still audible (a mono retrigger, a reused or
 //   stolen poly voice) waits while the voice fades out, keeping the old note's gate,
 //   pitch and velocity; then the voice restarts as in den and fades in
-//   (RETRIGGER_FADE) when fade is on. With fade off, every voice starts at once as in den.
+//   (RETRIGGER_FADE) when fade is on. Legato notes keep sounding and ramp to the
+//   new velocity. With fade off, starts and velocity changes are immediate as in den.
 // - The reset event leaves nothing of what a feedback loop ran up: Histories and what codeboxes
 //   declare go back to their first values (`boxResets`), and every other block that keeps state
 //   has a reset input, which the event reaches past a cable too.
@@ -212,6 +213,7 @@ export function generate(
     .filter(id => kind(id) === 'voiceMix' && live(id))
     .sort();
   const mode = voiceInNode?.config.mode === 'mono' ? 'mono' : 'poly';
+  const legato = mode === 'mono' && Boolean(voiceInNode?.config.legato);
   const fade = voiceInNode?.config.fade !== false;
   const capacity = voiceInNode
     ? mode === 'mono'
@@ -769,7 +771,15 @@ export function generate(
             // the fade-out still ends on fadeOut. Both fades follow a smoothstep curve, so
             // they add no corner of their own. voiceTake holds first whether this start takes
             // an audible voice, then whether the voice is fading out.
-            if (fade)
+            if (fade) {
+              // Limit each legato step relative to the louder velocity so even
+              // quiet notes change smoothly. A trigger starts at its exact velocity.
+              const previous = 'voiceFade.read(n * 4 + 2)';
+              const step = `${previous}.max(v.velocity).mul(1 / (fadeOut + fadeIn))`;
+              const velocity =
+                legato && uses.has(`${vid}.velocity`)
+                  ? `select(clear.or(voiceControls.read(n * 3 + 2)), v.velocity, v.velocity.clamp(${previous}.sub(${step}), ${previous}.add(${step})))`
+                  : 'v.velocity';
               for (const line of [
                 'voiceFade.write(n * 4, select(voiceFade.read(n * 4).gt(0).and(voiceFade.read(n * 4).lt(fadeOut + fadeIn)), voiceFade.read(n * 4).add(1), f32(0)));',
                 'voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).mul(fadeDecay)));',
@@ -782,9 +792,10 @@ export function generate(
                 'voiceControls.write(n * 3 + 1, select(voiceTake.read(n), voiceGate.read(n), voiceControls.read(n * 3 + 1)));',
                 'voiceGate.write(n, voiceControls.read(n * 3 + 1));',
                 'voiceNote.write(n, select(voiceTake.read(n), voiceNote.read(n), v.note));',
-                'voiceFade.write(n * 4 + 2, select(voiceTake.read(n), voiceFade.read(n * 4 + 2), v.velocity));',
+                `voiceFade.write(n * 4 + 2, select(voiceTake.read(n), ${previous}, ${velocity}));`,
               ])
                 w.push(line);
+            }
             w.push(
               'const gate = voiceControls.read(n * 3 + 1), trigger = voiceControls.read(n * 3 + 2);',
             );
@@ -1033,7 +1044,7 @@ export function generate(
       const c = voiceInNode.config;
       const policyConfig =
         mode === 'mono'
-          ? `{ mode: 'mono', capacity: 1, heldCapacity: ${Number(c.heldCapacity ?? 16)}, legato: ${Boolean(c.legato)} }`
+          ? `{ mode: 'mono', capacity: 1, heldCapacity: ${Number(c.heldCapacity ?? 16)}, legato: ${legato} }`
           : `{ mode: 'poly', capacity: ${capacity}, heldCapacity: ${Number(c.heldCapacity ?? 16)} }`;
       out.push(`at('${voiceInNode.id}');`);
       out.push(`const policy = instantiate(voicePolicy, ${policyConfig}, { name: 'kit_voices' });`);

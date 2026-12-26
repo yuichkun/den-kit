@@ -147,7 +147,8 @@ import a local copy.
    another input to move it, or onto the empty patch to unplug it. Turn unconnected input knobs to change
    the sound without recompiling. In the inspector, turn **Glide** off beside an input to make
    its value jump immediately. For a part parameter, set glide on the module inside the part.
-   Turn **fade** off on **Voice In** to retrigger sounding voices immediately.
+   On **Voice In**, **fade** smooths velocity changes between overlapping notes in mono
+   legato mode. Turn it off for immediate velocity changes and retriggers.
 3. Play with the on-screen keyboard, a MIDI controller, or the labeled computer
    keys. `Z` and `X` change octaves. `⌘.` stops all sound even in Settings and on the
    start screen. A MIDI controller that goes
