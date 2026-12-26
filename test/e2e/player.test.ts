@@ -225,6 +225,56 @@ after(async () => {
 });
 
 describe('the playable build', () => {
+  it('starts a work compiled while audio was suspended', async () => {
+    const { page, errors } = await openKit(h);
+    await page.waitForFunction(() => window.__kit.engine.hasNode);
+    await page.evaluate(async () => {
+      // Let the old context stop during the switch and the new one run only after the compile.
+      const engine = (window as any).__kit.engine;
+      const old = engine.ctx;
+      const make = engine.makeContext.bind(engine);
+      const ready = new Promise<void>(resolve => ((window as any).startNewContext = resolve));
+      engine.makeContext = async () => {
+        await ready;
+        return make();
+      };
+      window.__kit.loadStarter('pad');
+      await old.suspend();
+    });
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.equal(await page.evaluate(() => window.__kit.engine.hasNode), false);
+    await page.evaluate(() => (window as any).startNewContext());
+    await page.waitForFunction(
+      () => window.__kit.engine.currentHash === window.__kit.generated.value.hash,
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('releases the stopped patch when the same work opens again but cannot compile', async () => {
+    const { page, errors } = await openKit(h, { startScreen: true, start: false });
+    await page.getByTestId('start-screen').locator('[data-card=pad]').click();
+    await page.waitForFunction(() => window.__kit.engine.hasNode);
+    const old = await page.evaluateHandle(() => window.__kit.engine.ctx!);
+    await page.keyboard.press('Control+Period');
+    await page.evaluate(() => {
+      window.Worker = class extends Worker {
+        constructor(url: URL | string, options?: WorkerOptions) {
+          if (String(url).includes('/compiler.worker.ts')) throw new Error('Worker unavailable');
+          super(url, options);
+        }
+      };
+      window.__kit.loadStarter('pad');
+    });
+    assert.equal((await waitCompiled(page)).status, 'error');
+    await page.evaluate(() => window.__kit.engine.settled());
+    assert.equal(await old.evaluate(ctx => ctx.state), 'closed');
+    assert.equal(await page.evaluate(() => window.__kit.engine.hasNode), false);
+    assert.equal(await page.evaluate(() => window.__kit.soundStopped.value), true);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('gives each work a fresh compiler on Import, New, Undo and Redo', async () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
     // Low Res runs its Crusher codebox in the compiler.

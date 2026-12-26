@@ -572,6 +572,19 @@ describe('replacing the audio context', () => {
     await engine.dispose();
   });
 
+  it('giving up a match leaves an ordinary load and the last good sound alone', async () => {
+    const engine = await running({});
+    engine.panic();
+    const load = engine.load(artifact('a'), info());
+    engine.cancelResume();
+    await load;
+    expect(engine.currentHash).toBe('a');
+    engine.panic();
+    engine.cancelResume();
+    expect(engine.currentHash).toBe('a');
+    await engine.dispose();
+  });
+
   it('a note while a stopped patch is reopening waits for its fresh compile', async () => {
     const engine = await running({});
     await engine.load(artifact('a'), info());
@@ -580,6 +593,8 @@ describe('replacing the audio context', () => {
     engine.noteOn(48);
     expect(made[0]!.dispose).toHaveBeenCalledOnce();
     expect(engine.currentHash).toBeNull();
+    await engine.settled();
+    expect(FakeContext.made[0]!.state).toBe('closed');
     await engine.load(artifact('a'), info());
     expect(engine.stats.swaps).toBe(2);
     expect(made[1]!.sent).toContainEqual(expect.objectContaining({ type: 'noteOn', note: 48 }));
@@ -604,6 +619,20 @@ describe('replacing the audio context', () => {
     expect(engine.currentHash).toBeNull();
     expect(stopped).toHaveBeenCalledOnce();
     expect(replaced).toHaveBeenCalledOnce();
+    await engine.dispose();
+  });
+
+  it('takes the new context’s state if the old one stops during the switch', async () => {
+    const engine = await running({});
+    await engine.load(artifact('a'), info());
+    const old = FakeContext.made[0]!;
+    engine.unload({ hash: 'b', codeboxes: {} });
+    old.state = 'suspended';
+    old.onstatechange!();
+    expect(engine.running).toBe(false);
+    await engine.settled();
+    expect(old.state).toBe('closed');
+    expect(engine.running).toBe(true);
     await engine.dispose();
   });
 

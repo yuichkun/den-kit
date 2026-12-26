@@ -310,8 +310,7 @@ export class AudioEngine {
         this.unstarted = null;
       }
       this.attachContext(ctx);
-      this.setState('running', 'Audio running.');
-      return true;
+      return this.running;
     } catch (e) {
       this.setState(
         'error',
@@ -382,7 +381,7 @@ export class AudioEngine {
       }
     }
     this.inputBus = new GainNode(ctx, { gain: 0 });
-    ctx.onstatechange = () => {
+    const syncState = () => {
       if (this.ctx !== ctx) return;
       if (ctx.state !== 'running') this.stopPreview();
       if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted')
@@ -396,6 +395,9 @@ export class AudioEngine {
       else if (ctx.state === 'closed' && this.ctx === ctx)
         this.setState('error', 'Audio device closed.', { why: 'closed' });
     };
+    ctx.onstatechange = syncState;
+    // The old context may have stopped while this one was starting.
+    syncState();
   }
 
   /**
@@ -698,6 +700,13 @@ export class AudioEngine {
     this.stopped = true;
     this.fading.push(waiting);
     this.retire(waiting);
+  }
+
+  /** Stop waiting for a matching compile without interrupting a sound that is playing or loading. */
+  cancelResume() {
+    if (typeof this.stopped !== 'object') return;
+    this.discardWaiting();
+    this.retireWork();
   }
 
   /** Drop pending loads. Replace the work's context before the next sound starts, even after an empty patch. */
@@ -1117,7 +1126,7 @@ export class AudioEngine {
   /** The output `panic` stopped sounds again. */
   resume() {
     if (!this.stopped) return;
-    this.discardWaiting();
+    this.cancelResume();
     this.stopped = false;
     this.setVolume(this.volume);
     this.events.stopped?.(false);

@@ -439,7 +439,7 @@ export class KitSession {
               this.engineFailure.value = failure;
               this.engineState.value = state;
               this.engineMessage.value = message;
-              if (state === 'running') void this.hostedSoundRuns();
+              if (state === 'running') void this.soundRuns();
             },
             health: (message, muted) => {
               // The safety stage muted the output: for a moment, or until the patch changes.
@@ -1623,6 +1623,11 @@ export class KitSession {
     }
   }
 
+  private compileFailed(message: string) {
+    this.compile.value = { is: 'error', message };
+    if (this.soundStopped.value) this.engine.cancelResume();
+  }
+
   private async compileAndLoad(): Promise<Artifact | null> {
     const compiler = this.compiler;
     // Each slot's resident holds what its sound needs: a sound's length is known once it is decoded.
@@ -1638,7 +1643,7 @@ export class KitSession {
       this.compileIssues.value = [];
       const blocking = generated.issues.filter(i => i.severity === 'error');
       if (blocking.length) {
-        this.compile.value = { is: 'error', message: blocking[0]!.message };
+        this.compileFailed(blocking[0]!.message);
         this.usage?.event('sound.compile', compileFacts(doc, generated, 'error', generated.issues));
       } else {
         this.compile.value = { is: 'empty' };
@@ -1690,10 +1695,7 @@ export class KitSession {
         return null;
       }
       if (this.generated.value.hash !== generated.hash) return null;
-      this.compile.value = {
-        is: 'error',
-        message: error instanceof Error ? error.message : String(error),
-      };
+      this.compileFailed(error instanceof Error ? error.message : String(error));
       this.compileIssues.value = error instanceof CompileFailure ? error.issues : [];
       return null;
     }
@@ -1779,11 +1781,10 @@ export class KitSession {
   }
 
   /**
-   * A host's context may stop and run again with no click. When it runs, the sound that was compiled while it did
-   * not is loaded, and a host that has not been told that the sound is in place is told.
+   * A host may resume audio without a click, or a new context may start after the old one stopped.
+   * Load the sound compiled in the meantime and tell a waiting host when it is in place.
    */
-  private async hostedSoundRuns() {
-    if (!this.hostAudio) return;
+  private async soundRuns() {
     const artifact = this.compiler.cached(this.generated.value.hash);
     // A compile or a load on its way brings its own sound in.
     if (
