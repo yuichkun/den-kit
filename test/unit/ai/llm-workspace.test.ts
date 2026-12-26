@@ -190,6 +190,10 @@ describe('LlmWorkspace', () => {
     );
     const lfo = await ws.call('kit_describe_block', { type: 'den.lfo' });
     expect(lfo.text).toContain('"rate"');
+    const random = await ws.call('kit_describe_block', { type: 'den.randomModulator' });
+    expect(JSON.parse(random.text).inputs).toContainEqual(
+      expect.objectContaining({ id: 'reset', unconnected: 'follows panic' }),
+    );
     const bad = await ws.call('kit_describe_block', { type: 'den.lfoo' });
     expect(bad.success).toBe(false);
     expect((await ws.call('kit_list_blocks', { category: 'nope' })).success).toBe(false);

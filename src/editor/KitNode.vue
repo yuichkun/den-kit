@@ -159,15 +159,20 @@ function setConfig(key: string, value: string) {
 const num = (p: PortDef) => Number(node.value.values[p.id] ?? p.default ?? 0);
 
 const precord = (p: PortDef) =>
-  p.binding === 'gate'
-    ? '⎍'
-    : p.binding === 'retrigger'
-      ? '↑'
-      : p.binding === 'reset' || p.binding === 'clear'
-        ? '↺'
-        : '';
-const precordTitle = (p: PortDef) =>
-  `Pre-cord: unconnected ${p.id} follows ${props.data.scope === 'voice' ? { gate: 'the note gate', retrigger: 'each new note', reset: 'new notes / stolen voices', clear: 'stolen voices' }[p.binding!] : { gate: 'a toggle', retrigger: 'nothing', reset: 'panic', clear: 'panic' }[p.binding!]}`;
+  p.binding === 'gate' ? '⎍' : p.binding === 'retrigger' ? '↑' : '↺';
+const precordTitle = (p: PortDef) => {
+  const source =
+    props.data.scope === 'voice'
+      ? {
+          gate: 'the note gate',
+          retrigger: 'each new note',
+          reset: 'new notes / stolen voices',
+          clear: 'idle voices, panic or All Sound Off',
+          panic: 'panic or All Sound Off',
+        }
+      : { gate: 'a toggle', retrigger: 'nothing', reset: 'panic', clear: 'panic', panic: 'panic' };
+  return `Pre-cord: unconnected ${p.id} follows ${source[p.binding!]}`;
+};
 const isSmallKnob = (p: PortDef) =>
   !connected.value.has(p.id) &&
   p.type === 'signal' &&

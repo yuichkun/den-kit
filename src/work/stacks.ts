@@ -68,6 +68,11 @@ export function random01(seed: number, path: readonly number[]): number {
   return h / 4294967296;
 }
 
+/** A repeatable seed in den's range for each copy or voice. */
+export function copySeed(seed: number, path: readonly number[]): number {
+  return 1 + ((seed - 1 + Math.floor(random01(seed, path) * 2147483645)) % 2147483646);
+}
+
 /** The value copy k of n takes on a knob whose own value is `base`; path includes the enclosing uses' copy numbers. */
 export function spreadValue(
   base: number,

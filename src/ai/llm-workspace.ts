@@ -665,7 +665,9 @@ export class LlmWorkspace {
         p.role === 'audio'
           ? 'silent (audio input)'
           : p.binding
-            ? `follows the note ${p.binding}`
+            ? p.binding === 'panic'
+              ? 'follows panic'
+              : `follows the note ${p.binding}`
             : p.fallback
               ? `uses ${p.fallback}`
               : p.constant
