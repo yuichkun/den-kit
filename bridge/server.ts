@@ -76,6 +76,9 @@ export function expandOrigins(origins: string[]): Set<string> {
 const isLoopbackHost = (host: string | undefined) =>
   !!host && /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host);
 
+const requestPath = (req: IncomingMessage) =>
+  URL.parse(req.url ?? '/', 'http://127.0.0.1')?.pathname;
+
 export async function createBridge(options: BridgeOptions = {}): Promise<Bridge> {
   const token = options.token ?? randomBytes(24).toString('base64url');
   const telemetry = options.telemetry;
@@ -97,12 +100,16 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
   const originAllowed = (origin: string | undefined) => !!origin && origins.has(origin);
   // The page reads its per-launch token from its own origin with fetch().
   const server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const path = requestPath(req);
+    if (path === undefined) {
+      res.writeHead(400).end();
+      return;
+    }
     if (options.handleHttp && !isLoopbackHost(req.headers.host)) {
       options.handleHttp(req, res);
       return;
     }
-    if (req.method === 'GET' && url.pathname === TOKEN_PATH) {
+    if (req.method === 'GET' && path === TOKEN_PATH) {
       const site = req.headers['sec-fetch-site'];
       const dest = req.headers['sec-fetch-dest'];
       const origin = req.headers.origin;
@@ -129,12 +136,14 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
   server.on('upgrade', (req: IncomingMessage, socket, head) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (url.pathname !== WS_PATH || !isLoopbackHost(req.headers.host)) {
-      socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+    if (requestPath(req) !== WS_PATH || !isLoopbackHost(req.headers.host)) {
+      // Node has handed us the socket. Don't wait for the peer to close its half.
+      socket.once('error', () => socket.destroy());
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n', () => socket.destroy());
       return;
     }
     wss.handleUpgrade(req, socket, head, ws => {
+      ws.on('error', error => log(`socket error: ${error.message}`));
       // Refuse with a close code (not an HTTP status) so the browser can tell the reason.
       if (!originAllowed(req.headers.origin)) {
         log(`refused origin ${String(req.headers.origin)}`);
@@ -235,7 +244,6 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       timer.unref();
       away.set(name, { turns, timer });
     });
-    socket.on('error', error => log(`socket error: ${error.message}`));
   }
 
   function handle(tab: Tab, message: ClientMessage) {
@@ -326,7 +334,8 @@ export async function createBridge(options: BridgeOptions = {}): Promise<Bridge>
       away.clear();
       for (const t of tabs.values()) t.turns?.close();
       await options.runtime?.stop();
-      for (const t of tabs.values()) t.socket.terminate();
+      // closeAllConnections skips upgraded sockets, including those still waiting for hello.
+      for (const socket of wss.clients) socket.terminate();
       tabs.clear();
       wss.close();
       // Connections still open (such as kept-alive requests) would hold the close forever.
