@@ -602,7 +602,7 @@ function keepTypedName() {
 onMounted(() => window.addEventListener('pagehide', keepTypedName));
 onBeforeUnmount(() => window.removeEventListener('pagehide', keepTypedName));
 function openNew() {
-  if (session.importing.value) return;
+  if (session.importing.value || codeEditorOpen()) return;
   menu.value = false;
   if (!session.canLeave()) return;
   newAsked.value = true;
