@@ -186,6 +186,45 @@ describe('paste', () => {
     expect(session.history.size).toBe(steps);
   });
 
+  it('duplicates a filter inside a nested part with the resonance set on the outer part', async () => {
+    const session = withPart();
+    expect(
+      session.commit([
+        { op: 'makePart', ids: ['filter1'], name: 'Inner' },
+        { op: 'setValue', node: 'tone1', port: 'resonance', value: 3 },
+      ]).ok,
+    ).toBe(true);
+    expect(session.enterPart('tone1')).toBe(true);
+    expect(session.enterPart('inner1')).toBe(true);
+
+    expect(await duplicate(session, ['filter1'])).toBe(true);
+    expect(session.doc.value.nodes.filter2).toMatchObject({
+      inside: 'inner',
+      values: { resonance: 3 },
+    });
+  });
+
+  it('pastes a filter with the resonance of the entered use at the time of copy', async () => {
+    const session = withPart();
+    expect(
+      session.commit([
+        { op: 'addNode', node: { id: 'tone2', type: 'kit.part', part: 'tone' } },
+        { op: 'setValue', node: 'tone1', port: 'resonance', value: 2 },
+        { op: 'setValue', node: 'tone2', port: 'resonance', value: 4 },
+      ]).ok,
+    ).toBe(true);
+    expect(session.enterPart('tone2')).toBe(true);
+    expect(copySelection(session, ['filter1'])).toBe(true);
+    session.leavePart();
+    expect(
+      session.commit([{ op: 'setValue', node: 'tone2', port: 'resonance', value: 6 }]).ok,
+    ).toBe(true);
+
+    expect(await paste(session)).toBe(true);
+    expect(session.doc.value.nodes.filter2!.inside).toBeUndefined();
+    expect(session.doc.value.nodes.filter2!.values.resonance).toBe(4);
+  });
+
   it('pastes what was copied inside a part into the main patch, without the part’s inputs and outputs', async () => {
     const session = withPart();
     expect(session.enterPart('tone1')).toBe(true);
