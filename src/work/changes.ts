@@ -30,7 +30,12 @@ function controlKeys({
   xyBindings,
 }: Pick<PatchNode, 'id' | 'binding' | 'xyBindings'>) {
   if (binding) return [input(binding)];
-  if (xyBindings) return [xyBindings.x, xyBindings.y].map(node => `node:${node}/axis/${id}`);
+  // A linked pad cannot itself have cables on either axis.
+  if (xyBindings)
+    return [
+      ...[xyBindings.x, xyBindings.y].map(node => `node:${node}/axis/${id}`),
+      ...['x', 'y'].flatMap(port => [input({ node: id, port }), output({ node: id, port })]),
+    ];
   return [];
 }
 
@@ -64,7 +69,9 @@ export function keysOf(op: ResolvedOp): ChangeKey[] {
       if (op.field === 'binding' || op.field === 'xyBindings')
         for (const value of [op.from, op.to])
           keys.push(...controlKeys({ id: op.node, [op.field]: value }));
-      if (op.field === 'patchOnly') keys.push(`node:${op.node}/axis`, `node:${op.node}/panel`);
+      if (op.field === 'patchOnly')
+        for (const field of ['axis', 'panel', 'binding', 'xyBindings'])
+          keys.push(`node:${op.node}/${field}`);
       if (op.field === 'ports') {
         const from = op.from as PatchNode['ports'];
         const to = op.to as PatchNode['ports'];

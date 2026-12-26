@@ -248,7 +248,8 @@ export default defineSubgraph(() => ({
     ];
   const filter = published('filter2', 'den.filter', 'resonance');
   const place = (node: string): Intent => ({ op: 'move', node, pos: { x: 0, y: 342 } });
-  const scenarios: Record<string, { setup?: Step; request: Step[]; edit: Step }> = {
+  type Scenario = { setup?: Step; request: Step[]; edit: Step; finish?: Intent };
+  const scenarios: Record<string, Scenario> = {
     'publish the input of a new module': { request: [drive], edit: knob('drive1', 'gain') },
     'publish a new module’s input after the request placed it': {
       request: [drive, place('drive1')],
@@ -257,6 +258,22 @@ export default defineSubgraph(() => ({
     'publish a disconnected input': {
       request: [{ op: 'disconnectInput', to: { node: 'cut1', port: 'octaves' } }],
       edit: knob('cut1', 'octaves'),
+    },
+    'rename a wired knob whose cable reuses the id of a disconnected cable': {
+      setup: () => [
+        { op: 'addNode', node: { id: 'lfo1', type: 'den.lfo' } },
+        {
+          op: 'connect',
+          from: { node: 'lfo1', port: 'out' },
+          to: { node: 'filter1', port: 'resonance' },
+        },
+      ],
+      request: [
+        { op: 'disconnectInput', to: { node: 'filter1', port: 'resonance' } },
+        knob('gain1', 'gain', false),
+      ],
+      edit: { op: 'setLabel', node: 'knob1', label: 'Volume' },
+      finish: { op: 'setLabel', node: 'osc1', label: 'Saw' },
     },
     'publish a new codebox input': { setup: box, request: [input], edit: knob('box1', 'level') },
     'publish an input renamed by a second codebox edit': {
@@ -395,7 +412,7 @@ export default defineSubgraph(() => ({
     expect(s.doc.value).toEqual({ ...end, revision: s.doc.value.revision });
   });
 
-  for (const [name, { setup, request, edit }] of Object.entries(scenarios))
+  for (const [name, { setup, request, edit, finish }] of Object.entries(scenarios))
     it(name, () => {
       const storage = memoryStorage();
       const s = session(storage);
@@ -413,7 +430,7 @@ export default defineSubgraph(() => ({
       for (const step of request) commit(step, true);
       commit(edit);
       const manual = snapshot();
-      commit({ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }, true);
+      commit(finish ?? { op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }, true);
       const end = snapshot();
 
       expect(s.undo()?.group).toBe('request');

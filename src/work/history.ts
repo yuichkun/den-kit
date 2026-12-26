@@ -61,6 +61,8 @@ export interface Transaction {
   merged?: string[];
   /** Operations of another step that an undo left in place and that joined this one: not its author's own. */
   carried?: ResolvedOp[];
+  /** The original layers when a partial undo splits an order edit from its control. */
+  carriedOrder?: string[];
 }
 
 /** The transactions a step is made of. */
@@ -291,11 +293,17 @@ export class History {
     } catch {
       return { error: dependsOn(tx) };
     }
+    // A restored control can be absent from intervening order edits. Keep its
+    // place through those edits, or use its original slot if it just returned.
+    const restored = orderBefore(undone);
+    const slots = tx.carriedOrder ?? (left.size ? orderBefore(tx.ops) : undefined);
+    if (restored) next.ui.order = restoreSlots(next.ui.order, doc.ui.order, restored);
+    if (slots) next.ui.order = restoreSlots(next.ui.order, slots, doc.ui.order);
     const problem = options.check?.(next);
     if (problem) return { error: dependsOn(tx) };
     // The stack order and a control in it can join different steps. Each
     // step must restore its own order or redo puts the control on top.
-    if (left.size || tx.carried?.length) {
+    if (left.size || tx.carried?.length || restored) {
       const order = doc.ui.order;
       const last = undone.findLast(op => op.op === 'setUi' && op.field === 'order');
       const replay = last?.op === 'setUi' ? (last.to as string[]) : next.ui.order;
@@ -308,10 +316,21 @@ export class History {
     this.undoStack.pop();
     tx.ops.forEach((op, i) => {
       const host = left.get(i);
-      if (host !== undefined && host >= 0)
-        this.carry(this.undoStack[host]!, op, stamps[i]!, txIds(tx));
+      if (host === undefined || host < 0) return;
+      const step = this.undoStack[host]!;
+      this.carry(step, op, stamps[i]!, txIds(tx));
+      if (
+        (op.op === 'setField' && op.field === 'panel' && !op.to) ||
+        (op.op === 'removeNode' && op.node.panel)
+      )
+        step.carriedOrder ??= slots;
     });
-    const redo = { ...tx, ops: undone, stamps: undone.map(() => next.revision) };
+    const redo = {
+      ...tx,
+      ops: undone,
+      stamps: undone.map(() => next.revision),
+      carriedOrder: slots,
+    };
     this.redoStack.push(redo);
     this.changes.record(
       inverse,
@@ -373,6 +392,25 @@ export class History {
   }
 }
 
+function orderBefore(ops: ResolvedOp[]) {
+  const first = ops.find(op => op.op === 'setUi' && op.field === 'order');
+  return first?.op === 'setUi' ? (first.from as string[]) : undefined;
+}
+
+/** Return missing layers to their slots without rearranging the layers the step knew about. */
+function restoreSlots(order: string[], source: string[], known: string[]) {
+  const visible = new Set(order);
+  const covered = new Set(known);
+  const slots = source.filter(id => visible.has(id));
+  const missing = new Set(slots.filter(id => !covered.has(id)));
+  if (!missing.size) return order;
+  const result = order.filter(id => !missing.has(id));
+  slots.forEach((id, index) => {
+    if (missing.has(id)) result.splice(index, 0, id);
+  });
+  return result;
+}
+
 /** Which operations in the same request a kept operation needs, even within one commit. */
 function prerequisites(ops: ResolvedOp[], stamps: number[], i: number): number[] {
   const op = ops[i]!;
@@ -390,13 +428,15 @@ function prerequisites(ops: ResolvedOp[], stamps: number[], i: number): number[]
     if (!references.length) return [];
     for (let j = 0; j < i; j++) {
       const prior = ops[j]!;
-      // Other cables sharing the same output can go.
-      if (
-        op.op === 'addEdge' &&
-        (prior.op === 'addEdge' || prior.op === 'removeEdge') &&
-        (prior.edge.to.node !== op.edge.to.node || prior.edge.to.port !== op.edge.to.port)
-      )
+      if (op.op === 'addEdge' && (prior.op === 'addEdge' || prior.op === 'removeEdge')) {
+        // A new cable can reuse a freed id or input. Sharing an output alone is independent.
+        if (
+          prior.edge.id === op.edge.id ||
+          (prior.edge.to.node === op.edge.to.node && prior.edge.to.port === op.edge.to.port)
+        )
+          needed.push(j);
         continue;
+      }
       if (keysOf(prior).some(k => references.some(r => overlaps(k, r)))) needed.push(j);
     }
   }

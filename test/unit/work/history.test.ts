@@ -528,6 +528,117 @@ describe('undoing every step gives back the work before the request', () => {
     },
   );
 
+  it.each(['a cable', 'linked knobs'])('keeps the person’s choice of %s for an XY pad', use => {
+    const wired = use === 'a cable';
+    const to = { node: 'filter1', port: 'resonance' };
+    const cable: Intent = { op: 'connect', from: { node: 'pad1', port: 'x' }, to };
+    const bindings = { x: 'knob1', y: 'knob2' };
+    const link: Intent = { op: 'setXYBindings', node: 'pad1', bindings };
+    const { requestUndone } = check(
+      [wired ? { ...link, bindings: null } : { op: 'disconnectInput', to }],
+      [wired ? cable : link],
+      [{ op: 'setLabel', node: 'osc1', label: 'Saw' }],
+      [
+        { op: 'addNode', node: { id: 'knob1', type: 'ui.knob' } },
+        { op: 'addNode', node: { id: 'knob2', type: 'ui.knob' } },
+        { op: 'addNode', node: { id: 'pad1', type: 'ui.xy' } },
+        wired ? link : cable,
+      ],
+    );
+    expect(requestUndone.nodes.osc1?.label).toBeUndefined();
+    expect(requestUndone.nodes.pad1?.xyBindings).toEqual(wired ? undefined : bindings);
+    expect(Object.keys(requestUndone.edges)).toHaveLength(wired ? 1 : 0);
+  });
+
+  it.each(['hide', 'arrange and hide', 'unpublish'])(
+    'restores the original layer after %s',
+    action => {
+      const panel = { x: 10, y: 10, w: 84, h: 96 };
+      const binding = { node: 'filter1', port: 'resonance' };
+      const remove: Intent = { op: 'removeNode', id: 'b' };
+      const first: Intent[] = [];
+      if (action === 'arrange and hide') first.push({ op: 'arrange', ids: ['a'], to: 'front' });
+      first.push(action === 'unpublish' ? remove : { op: 'setPanel', node: 'b', panel: null });
+      const { requestUndone } = check(
+        first,
+        [
+          action === 'unpublish'
+            ? { op: 'connect', from: { node: 'osc1', port: 'out' }, to: binding }
+            : remove,
+        ],
+        [{ op: 'setLabel', node: 'osc1', label: 'Saw' }],
+        ['a', 'b', 'c'].map(id => ({
+          op: 'addNode',
+          node: {
+            id,
+            type: 'ui.knob',
+            panel,
+            binding: id === 'b' && action === 'unpublish' ? binding : undefined,
+          },
+        })),
+      );
+      expect(requestUndone.ui.order).toEqual(['a', 'c']);
+    },
+  );
+
+  it('restores an earlier layer under the control the person added', () => {
+    const panel = { x: 10, y: 10, w: 84, h: 96 };
+    const knob = (id: string): Intent => ({ op: 'addNode', node: { id, type: 'ui.knob', panel } });
+    const { requestUndone } = check(
+      [{ op: 'removeNode', id: 'a' }],
+      [knob('c')],
+      [knob('d')],
+      [knob('a'), knob('b')],
+    );
+    expect(requestUndone.ui.order).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps a restored layer in place across separate manual additions', () => {
+    const panel = { x: 10, y: 10, w: 84, h: 96 };
+    const knob = (id: string): Intent => ({ op: 'addNode', node: { id, type: 'ui.knob', panel } });
+    const w = work([knob('a'), knob('b')]);
+    ai(w, [{ op: 'removeNode', id: 'a' }]);
+    mine(w, [knob('c')]);
+    mine(w, [knob('d')]);
+    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'Saw' }]);
+    const orders = [
+      ['a', 'b'],
+      ['a', 'b', 'c'],
+      ['a', 'b', 'c', 'd'],
+      ['b', 'c', 'd'],
+    ];
+    for (let cycle = 0; cycle < 2; cycle++) {
+      for (const order of orders.slice(0, -1).reverse()) {
+        expect(w.undo()).toHaveProperty('doc');
+        expect(w.state.doc.ui.order).toEqual(order);
+      }
+      for (const order of orders.slice(1)) {
+        expect(w.redo()).toHaveProperty('doc');
+        expect(w.state.doc.ui.order).toEqual(order);
+      }
+    }
+  });
+
+  it('keeps a patch-only pad published when the person links its axes', () => {
+    const panel = { x: 10, y: 10, w: 84, h: 96 };
+    const bindings = { x: 'knob1', y: 'knob2' };
+    const { requestUndone } = check(
+      [
+        { op: 'setPatchOnly', node: 'pad1', patchOnly: false },
+        { op: 'setPanel', node: 'pad1', panel },
+      ],
+      [{ op: 'setXYBindings', node: 'pad1', bindings }],
+      [{ op: 'setLabel', node: 'osc1', label: 'Saw' }],
+      [
+        { op: 'addNode', node: { id: 'knob1', type: 'ui.knob', panel } },
+        { op: 'addNode', node: { id: 'knob2', type: 'ui.knob', panel } },
+        { op: 'addNode', node: { id: 'pad1', type: 'ui.xy', patchOnly: true } },
+      ],
+    );
+    expect(requestUndone.nodes.pad1?.xyBindings).toEqual(bindings);
+    expect(requestUndone.nodes.pad1?.patchOnly).toBeUndefined();
+  });
+
   it('keeps a patch-only knob published when the person moves it on the plugin', () => {
     const panel = { x: 10, y: 10, w: 84, h: 96 };
     const rect = { ...panel, x: 200 };
