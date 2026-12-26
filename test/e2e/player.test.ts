@@ -34,6 +34,7 @@ import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './ha
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { assetName } from '../../src/work/asset-store.ts';
+import { WORK_LIMITS } from '../../src/work/files.ts';
 import { parseDocument } from '../../src/work/persistence.ts';
 import { PLAYER_FOLDER, PLAYER_PAGE } from '../../src/work/playable.ts';
 import { assetFontFamilies } from '../../src/work/ui.ts';
@@ -1014,126 +1015,183 @@ export default part({ mount(root, kit) {
     await page.close();
   });
 
-  it('plays slow Sampler and codebox downloads but stops a stalled one', async () => {
-    const { page, errors } = await openKit(h);
-    await waitCompiled(page);
-    await page.evaluate(async wav => {
-      const k = window.__kit;
-      await k.addAssetFile(new File([new Uint8Array(wav)], 'tone.wav', { type: 'audio/wav' }));
-      await k.addAssetFile(new File([new Uint8Array([1, 2, 3])], 'gain.bin'));
-      // Only audible when both files arrive.
-      const code = `import { defineSubgraph, f32, i32, type Node } from '@unworklet/core';
+  describe('sound file downloads in an exported work', () => {
+    let site: string;
+    before(async () => {
+      const { page, errors } = await openKit(h);
+      await waitCompiled(page);
+      await page.evaluate(async wav => {
+        const k = window.__kit;
+        await k.addAssetFile(new File([new Uint8Array(wav)], 'tone.wav', { type: 'audio/wav' }));
+        await k.addAssetFile(new File([new Uint8Array([1, 2, 3])], 'gain.bin'));
+        // Only audible when both files arrive.
+        const code = `import { defineSubgraph, f32, i32, type Node } from '@unworklet/core';
 import { bytes } from '@den-kit/assets';
 export default defineSubgraph(() => {
   const gain = bytes('assets/gain.bin');
   return { tick: (i: { in: Node<'f32'> }) => ({ out: i.in.mul(f32(gain.at(i32(0)))) }) };
 });`;
-      const edit = k.commit([
-        {
-          op: 'addNode',
-          node: {
-            id: 'smp',
-            type: 'den.samplePlayer',
-            config: { sound: 'assets/tone.wav', loop: true },
-            values: { gate: true },
+        const edit = k.commit([
+          {
+            op: 'addNode',
+            node: {
+              id: 'smp',
+              type: 'den.samplePlayer',
+              config: { sound: 'assets/tone.wav', loop: true },
+              values: { gate: true },
+            },
           },
-        },
-        { op: 'addNode', node: { id: 'box', type: 'kit.codebox', code } },
-        { op: 'connect', from: { node: 'smp', port: 'out' }, to: { node: 'box', port: 'in' } },
-        {
-          op: 'connect',
-          from: { node: 'box', port: 'out' },
-          to: { node: 'out1', port: 'left' },
-          replace: true,
-        },
-      ]);
-      if (!edit.ok) throw Error(edit.error.message);
-    }, toneWav(0.5));
-    await waitCompiled(page);
-    await page.getByTestId('patch-menu').click();
-    const download = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
-    const file = entriesOf(readFileSync(await (await download).path()));
-    const site = await serve(file, ISOLATED);
-    assert.deepEqual(errors, []);
-    await page.close();
+          { op: 'addNode', node: { id: 'box', type: 'kit.codebox', code } },
+          { op: 'connect', from: { node: 'smp', port: 'out' }, to: { node: 'box', port: 'in' } },
+          {
+            op: 'connect',
+            from: { node: 'box', port: 'out' },
+            to: { node: 'out1', port: 'left' },
+            replace: true,
+          },
+        ]);
+        if (!edit.ok) throw Error(edit.error.message);
+      }, toneWav(0.5));
+      await waitCompiled(page);
+      await page.getByTestId('patch-menu').click();
+      const download = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Export', exact: true }).click();
+      const file = entriesOf(readFileSync(await (await download).path()));
+      site = await serve(file, ISOLATED);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
 
-    for (const stall of [false, true]) {
+    async function openPlayer() {
       const player = await h.browser.newPage();
       await player.clock.install();
       await player.goto(site + '/build/index.html');
       await player.getByTestId('player-start').waitFor();
-      // Leave the player's initial checks alone. Deliver the actual files in thirds, 35 s apart.
-      await player.evaluate(stall => {
-        const get = window.fetch;
-        const downloads: { path: string; pieces: number }[] = [];
-        (window as any).downloads = downloads;
-        window.fetch = async (...args) => {
-          const response = await get(...args);
-          if (!response.url.includes('/assets/')) return response;
-          const data = new Uint8Array(await response.arrayBuffer());
-          const signal = args[1]!.signal!;
-          const size = Math.ceil(data.length / 3);
-          const download = { path: new URL(response.url).pathname, pieces: 0 };
-          downloads.push(download);
-          return new Response(
-            new ReadableStream({
-              start(controller) {
-                const timer = setInterval(() => {
-                  const from = download.pieces++ * size;
-                  controller.enqueue(data.slice(from, from + size));
-                  if (download.pieces === 3) controller.close();
-                  if (download.pieces === 3 || (stall && downloads[0] === download))
-                    clearInterval(timer);
-                }, 35_000);
-                signal.addEventListener('abort', () => {
-                  clearInterval(timer);
-                  controller.error(signal.reason);
-                  (window as any).aborted = download.path;
-                });
-              },
-            }),
-          );
-        };
-      }, stall);
-      await player.getByTestId('player-start').click();
-      const message = player.getByTestId('player-message');
-      await player.waitForFunction(() => (window as any).downloads.length);
-      // Let the audio device render before moving the page's clock.
-      const now = await player.evaluate(
-        () => (window as any).__player.engine.outAnalyser.context.currentTime,
-      );
-      await player.waitForFunction(
-        t => (window as any).__player.engine.outAnalyser.context.currentTime > t + 0.01,
-        now,
-      );
-      if (stall) {
-        const path = await player.evaluate(() => (window as any).downloads[0].path);
-        await player.clock.fastForward(35_000);
-        await player.clock.fastForward(50_000);
-        assert.equal(await message.count(), 0);
-        await player.clock.fastForward(11_000);
-        await message.filter({ hasText: path.slice('/build/'.length) }).waitFor();
-        assert.equal(await player.evaluate(() => (window as any).aborted), path);
-      } else {
-        for (let i = 0; i < 2; i++) {
-          const transfer = await player.waitForFunction(
-            index => (window as any).downloads[index],
-            i,
-          );
-          for (let piece = (await transfer.jsonValue()).pieces; piece < 3; piece++)
-            await player.clock.fastForward(35_000);
-        }
-        await player.waitForFunction(() => {
-          const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
-          const data = new Float32Array(analyser.fftSize);
-          analyser.getFloatTimeDomainData(data);
-          return data.some(value => Math.abs(value) > 0.1);
-        });
-        assert.equal(await message.count(), 0);
-      }
-      await player.close();
+      return player;
     }
+
+    async function expectSound(player: Page) {
+      await player.waitForFunction(() => {
+        const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
+        const data = new Float32Array(analyser.fftSize);
+        analyser.getFloatTimeDomainData(data);
+        return data.some(value => Math.abs(value) > 0.1);
+      });
+      assert.equal(await player.getByTestId('player-message').count(), 0);
+    }
+
+    it('plays slow Sampler and codebox downloads but stops a stalled one', async () => {
+      for (const stall of [false, true]) {
+        const player = await openPlayer();
+        // Leave the player's initial checks alone. Deliver the actual files in thirds, 35 s apart.
+        await player.evaluate(stall => {
+          const get = window.fetch;
+          const downloads: { path: string; pieces: number }[] = [];
+          (window as any).downloads = downloads;
+          window.fetch = async (...args) => {
+            const response = await get(...args);
+            if (!response.url.includes('/assets/')) return response;
+            const data = new Uint8Array(await response.arrayBuffer());
+            const signal = args[1]!.signal!;
+            const size = Math.ceil(data.length / 3);
+            const download = { path: new URL(response.url).pathname, pieces: 0 };
+            downloads.push(download);
+            return new Response(
+              new ReadableStream({
+                start(controller) {
+                  const timer = setInterval(() => {
+                    const from = download.pieces++ * size;
+                    controller.enqueue(data.slice(from, from + size));
+                    if (download.pieces === 3) controller.close();
+                    if (download.pieces === 3 || (stall && downloads[0] === download))
+                      clearInterval(timer);
+                  }, 35_000);
+                  signal.addEventListener('abort', () => {
+                    clearInterval(timer);
+                    controller.error(signal.reason);
+                    (window as any).aborted = download.path;
+                  });
+                },
+              }),
+            );
+          };
+        }, stall);
+        await player.getByTestId('player-start').click();
+        const message = player.getByTestId('player-message');
+        await player.waitForFunction(() => (window as any).downloads.length);
+        // Let the audio device render before moving the page's clock.
+        const now = await player.evaluate(
+          () => (window as any).__player.engine.outAnalyser.context.currentTime,
+        );
+        await player.waitForFunction(
+          t => (window as any).__player.engine.outAnalyser.context.currentTime > t + 0.01,
+          now,
+        );
+        if (stall) {
+          const path = await player.evaluate(() => (window as any).downloads[0].path);
+          await player.clock.fastForward(35_000);
+          await player.clock.fastForward(50_000);
+          assert.equal(await message.count(), 0);
+          await player.clock.fastForward(11_000);
+          await message.filter({ hasText: path.slice('/build/'.length) }).waitFor();
+          assert.equal(await player.evaluate(() => (window as any).aborted), path);
+        } else {
+          for (let i = 0; i < 2; i++) {
+            const transfer = await player.waitForFunction(
+              index => (window as any).downloads[index],
+              i,
+            );
+            for (let piece = (await transfer.jsonValue()).pieces; piece < 3; piece++)
+              await player.clock.fastForward(35_000);
+          }
+          await expectSound(player);
+        }
+        await player.close();
+      }
+    });
+
+    it('accepts a file at the size limit and cancels the stream one byte over', async () => {
+      for (const overflow of [false, true]) {
+        const player = await openPlayer();
+        await player.evaluate(
+          ({ limit, overflow }) => {
+            const get = window.fetch;
+            window.fetch = async (...args) => {
+              const response = await get(...args);
+              if (!response.url.endsWith('/assets/gain.bin')) return response;
+              const chunk = new Uint8Array(1024 * 1024);
+              chunk[0] = 1;
+              return new Response(
+                new ReadableStream({
+                  start(controller) {
+                    for (let offset = 0; offset < limit; offset += chunk.length)
+                      controller.enqueue(chunk.subarray(0, limit - offset));
+                    // Leave the oversized stream open so only the player can end the transfer.
+                    if (overflow) controller.enqueue(new Uint8Array(1));
+                    else controller.close();
+                  },
+                  cancel() {
+                    (window as any).cancelled = true;
+                  },
+                }),
+              );
+            };
+          },
+          { limit: WORK_LIMITS.fileBytes, overflow },
+        );
+        await player.getByTestId('player-start').click();
+        if (overflow) {
+          await player
+            .getByTestId('player-message')
+            .filter({ hasText: 'assets/gain.bin' })
+            .waitFor();
+          await player.waitForFunction(() => (window as any).cancelled);
+        } else {
+          await expectSound(player);
+        }
+        await player.close();
+      }
+    });
   });
 
   it('exports the work without a truncated build when sizing a sound times out, then retries', async () => {
