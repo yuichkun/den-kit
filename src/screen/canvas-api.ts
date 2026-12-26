@@ -166,7 +166,7 @@ export function writeControl(
       ? fromUnit(v, r.min, r.max, r.log)
       : Math.min(1, Math.max(0, v))
     : r
-      ? Math.min(r.max, Math.max(r.min, v))
+      ? Math.min(Math.max(r.min, r.max), Math.max(Math.min(r.min, r.max), v))
       : v;
   frame.values[id] = value;
   frame.norms[id] = r ? toUnit(value, r.min, r.max, r.log) : 0;

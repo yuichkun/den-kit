@@ -158,7 +158,7 @@ function write(id: string, value: ControlValue) {
   } else {
     if (typeof value !== 'number' || !Number.isFinite(value))
       throw new Error(`set('${id}', value): a number.`);
-    v = r ? Math.min(r.max, Math.max(r.min, value)) : value;
+    v = r ? Math.min(Math.max(r.min, r.max), Math.max(Math.min(r.min, r.max), value)) : value;
     norms[id] = r ? toUnit(v, r) : 0;
   }
   values[id] = v;

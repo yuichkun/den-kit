@@ -440,6 +440,73 @@ export default part({ mount(root, kit) {
     },
   );
 
+  it('a code part sets and plays a knob whose values decrease as it turns up', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    const created = await kit(page, k => {
+      const files = Object.fromEntries(
+        [...k.pod.wanted()].filter(
+          ([p]) => !p.startsWith('src/kit/behaviors/') && p !== 'src/kit/controls.ts',
+        ),
+      );
+      return k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'depth', type: 'ui.knob', config: { min: 10, max: 0, initial: 3 } },
+        },
+        {
+          op: 'setProjectFiles',
+          files: {
+            ...files,
+            'src/parts/depth.ts': `import { behaviors, CONTROLS, part } from '../kit';
+export default part({ mount(root, kit) {
+  const knob = behaviors.createKnob(CONTROLS.depth);
+  const unbind = kit.bind(knob, 'depth');
+  const stop = behaviors.listen(root, knob);
+  root.onkeydown = e => {
+    if (e.key === '1') kit.set('depth', 6);
+    if (e.key === '2') kit.setNorm('depth', 0.25);
+    if (e.key === '3') kit.set('depth', 12);
+    if (e.key === '4') kit.set('depth', -1);
+  };
+  return () => { unbind(); stop(); };
+} });`,
+          },
+        },
+        {
+          op: 'addElement',
+          element: {
+            id: 'dial',
+            kind: 'code',
+            part: 'depth',
+            rect: { x: 20, y: 20, w: 100, h: 100 },
+            props: {},
+          },
+        },
+      ]).ok;
+    });
+    assert.ok(created);
+    await page.getByTestId('view-ui').click();
+    await partReady(page, 'dial', 60000);
+    const part = await partFrame(page, 'depth');
+    for (const [key, value] of [
+      ['1', 6],
+      ['2', 7.5],
+      ['PageUp', 6.5],
+      ['3', 10],
+      ['4', 0],
+    ] as const) {
+      await part.press('#root', key);
+      await page.waitForFunction(
+        v => (window as any).__kit.doc.value.nodes.depth.values.value === v,
+        value,
+        { timeout: 5000 },
+      );
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it(
     "a code part's own knob uses den-kit's knob behavior: same drag and keys, one drag one undo step; messages from anywhere but its frame are ignored",
     { timeout: 120000 },
