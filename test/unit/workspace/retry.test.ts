@@ -154,6 +154,58 @@ async function exhaustCrashBudget(h: ReturnType<typeof harness>) {
   expect(h.pod.status.value.is).toBe('failed');
 }
 
+describe('code part reports', () => {
+  const props = { speed: { type: 'number', default: 1 } };
+
+  it.each([0, 1000])(
+    'keeps the new work’s report when the previous disk takes %i ms to settle',
+    async settleMs => {
+      const h = harness();
+      await boot(h);
+      Object.assign(h.host, { settleMs });
+      h.pod.report('dial', { part: 'mine', state: 'ready', props: { color: { type: 'color' } } });
+      const doc = h.session.doc as Ref<PatchDocument>;
+      doc.value = { ...doc.value, id: 'another' };
+
+      await vi.advanceTimersByTimeAsync(200);
+      const previous = h.pod.parts.value.dial;
+      h.pod.report('dial', { part: 'mine', state: 'ready', props });
+      const ready = h.pod.ensure();
+      await vi.advanceTimersByTimeAsync(2000);
+      await ready;
+      expect(h.pod.status.value.is).toBe('ready');
+      expect(h.pod.parts.value.dial?.props).toEqual(props);
+      expect(previous).toBeUndefined();
+    },
+  );
+
+  it('clears reports as soon as another work opens even with code tools off', () => {
+    const h = harness();
+    pods.push(h.pod);
+    h.pod.report('dial', { part: 'mine', state: 'ready', props });
+    const doc = h.session.doc as Ref<PatchDocument>;
+    doc.value = { ...doc.value, id: 'another' };
+    expect(h.pod.parts.value).toEqual({});
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps reports when retrying a closed pod for the same work', async () => {
+    const h = harness();
+    await boot(h);
+    h.pod.report('dial', { part: 'mine', state: 'ready', props });
+    h.create.mockResolvedValueOnce({ ...h.host });
+    Object.assign(h.host, { closed: true });
+    h.starts.at(-1)!.crash();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.pod.retryable).toBe(true);
+    const ready = h.pod.retry();
+    await vi.advanceTimersByTimeAsync(1000);
+    await ready;
+    expect(h.pod.status.value.is).toBe('ready');
+    expect(h.pod.parts.value.dial?.props).toEqual(props);
+  });
+});
+
 describe('edits during project startup', () => {
   it.each(['first start', 'switch', 'retry'])(
     'writes edits made during installation before reporting ready on %s',
