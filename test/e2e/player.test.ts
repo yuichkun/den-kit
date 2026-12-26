@@ -26,11 +26,18 @@ import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:http';
 import { dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Page } from 'playwright';
+import type { Page, Worker } from 'playwright';
 import { nodeFetch } from '../../sandbox/node.ts';
 import { answerShare, type ShareFiles } from '../../sandbox/share.ts';
 import { toneWav } from '../../src/editor/story-tone.ts';
-import { kitRoot, openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import {
+  kitRoot,
+  openKit,
+  outputPeak,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
 import { generate } from '../../src/sound/codegen.ts';
 import { assetName } from '../../src/work/asset-store.ts';
@@ -225,6 +232,161 @@ after(async () => {
 });
 
 describe('the playable build', () => {
+  it('starts a work compiled while audio was suspended and an old sound file is still loading', async () => {
+    const { page, errors } = await openKit(h);
+    await page.waitForFunction(() => window.__kit.engine.hasNode);
+    // Hold the Sampler's file read across the switch.
+    const placed = await page.evaluate(async wav => {
+      const k = (window as any).__kit;
+      await k.addAssetFile(new File([new Uint8Array(wav)], 'tone.wav', { type: 'audio/wav' }));
+      const read = k.learnFrames.bind(k);
+      k.learnFrames = async (sounds: unknown) => {
+        await new Promise(resolve => ((window as any).finishRead = resolve));
+        return read(sounds);
+      };
+      return k.commit([
+        {
+          op: 'addNode',
+          node: { id: 'smp', type: 'den.samplePlayer', config: { sound: 'assets/tone.wav' } },
+        },
+        {
+          op: 'connect',
+          from: { node: 'smp', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]).ok;
+    }, toneWav(0.5));
+    assert.equal(placed, true);
+    await page.waitForFunction(() => !!(window as any).finishRead);
+    await page.evaluate(async () => {
+      // Let the old context stop during the switch and the new one run only after the compile.
+      const engine = (window as any).__kit.engine;
+      const old = engine.ctx;
+      const make = engine.makeContext.bind(engine);
+      const ready = new Promise<void>(resolve => ((window as any).startNewContext = resolve));
+      engine.makeContext = async () => {
+        await ready;
+        return make();
+      };
+      window.__kit.loadStarter('pad');
+      await old.suspend();
+    });
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    assert.equal(await page.evaluate(() => window.__kit.engine.hasNode), false);
+    await page.evaluate(() => (window as any).startNewContext());
+    await page.waitForFunction(
+      () => window.__kit.engine.currentHash === window.__kit.generated.value.hash,
+    );
+    await page.keyboard.down('KeyA');
+    assert.ok((await outputPeak(page, 800)) > 0.001, 'Pad plays before the old read finishes');
+    await page.keyboard.up('KeyA');
+    await page.evaluate(() => (window as any).finishRead());
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('releases the stopped patch when the same work opens again but cannot compile', async () => {
+    const { page, errors } = await openKit(h, { startScreen: true, start: false });
+    await page.getByTestId('start-screen').locator('[data-card=pad]').click();
+    await page.waitForFunction(() => window.__kit.engine.hasNode);
+    const old = await page.evaluateHandle(() => window.__kit.engine.ctx!);
+    await page.keyboard.press('Control+Period');
+    await page.evaluate(() => {
+      window.Worker = class extends Worker {
+        constructor(url: URL | string, options?: WorkerOptions) {
+          if (String(url).includes('/compiler.worker.ts')) throw new Error('Worker unavailable');
+          super(url, options);
+        }
+      };
+      window.__kit.loadStarter('pad');
+    });
+    assert.equal((await waitCompiled(page)).status, 'error');
+    await page.evaluate(() => window.__kit.engine.settled());
+    assert.equal(await old.evaluate(ctx => ctx.state), 'closed');
+    assert.equal(await page.evaluate(() => window.__kit.engine.hasNode), false);
+    assert.equal(await page.evaluate(() => window.__kit.soundStopped.value), true);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('gives each work a fresh compiler on Import, New, Undo and Redo', async () => {
+    const { page, errors } = await openKit(h, { startScreen: true, start: false });
+    // Low Res runs its Crusher codebox in the compiler.
+    await page.getByTestId('start-screen').locator('[data-work=lofi]').click();
+    const isCompiler = (w: Worker) => w.url().includes('/compiler.worker.ts');
+    const seen = new Set<Worker>();
+    async function compiled() {
+      const { status, message } = await waitCompiled(page);
+      assert.equal(status, 'ok', message);
+      await page.waitForFunction(
+        () => window.__kit.engine.currentHash === window.__kit.generated.value.hash,
+      );
+      const workers = page.workers().filter(isCompiler);
+      assert.equal(workers.length, 1);
+      assert.ok(!seen.has(workers[0]!), 'the compiler belongs to this work alone');
+      seen.add(workers[0]!);
+      return page.evaluate(() => {
+        const { doc, generated, compiler } = window.__kit;
+        const hash = generated.value.hash;
+        return { id: doc.value.id, hash, wasm: new Uint8Array(compiler.cached(hash)!.wasm) };
+      });
+    }
+    const original = await compiled();
+    const originalContext = await page.evaluateHandle(() => window.__kit.engine.ctx);
+    await page.getByTestId('import-file').setInputFiles({
+      name: 'Low_Res.denkit',
+      mimeType: 'application/zip',
+      buffer: Buffer.from(await exportBytes(page)),
+    });
+    await page.waitForFunction(id => window.__kit.doc.value.id !== id, original.id);
+    const imported = await compiled();
+    assert.equal(imported.hash, original.hash);
+    assert.equal(await originalContext.evaluate(ctx => ctx?.state), 'closed');
+    await originalContext.dispose();
+    await page.getByTestId('patch-menu').click();
+    await page.getByTestId('menu-new').click();
+    await page.getByTestId('start-screen').locator('[data-card=pad]').click();
+    const pad = await compiled();
+    assert.notEqual(pad.hash, imported.hash);
+    await page.keyboard.press('ControlOrMeta+z');
+    assert.deepEqual(await compiled(), imported);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    assert.deepEqual(await compiled(), pad);
+
+    // Hold the export before compilation. Turning a knob changes the document but keeps the sound's program.
+    const resonance = await page.evaluate(() => {
+      const kit = window.__kit;
+      kit.soundFramesOf = () =>
+        new Promise(resolve => {
+          (window as any).finishRead = () => resolve({});
+        });
+      return kit.doc.value.nodes.filter1!.values.resonance;
+    });
+    const started: Worker[] = [];
+    page.on('worker', worker => started.push(worker));
+    await page.getByTestId('patch-menu').click();
+    const pending = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.waitForFunction(() => !!(window as any).finishRead);
+    await page.locator('.vue-flow__node[data-id="filter1"] .grid-knob.big svg').first().hover();
+    await page.mouse.wheel(0, -100);
+    await page.waitForFunction(
+      before => window.__kit.doc.value.nodes.filter1!.values.resonance !== before,
+      resonance,
+    );
+    await page.evaluate(() => (window as any).finishRead());
+    const download = await pending;
+    const file = entriesOf(readFileSync((await download.path())!));
+    const build = json(file.get('build/build.json'));
+    assert.equal(started.filter(isCompiler).length, 0);
+    assert.equal(build.document.nodes.filter1.values.resonance, resonance);
+    assert.equal(build.processor.hash, pad.hash);
+    assert.deepEqual(file.get('build/processor.wasm'), pad.wasm);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('names the download and its contents alike when the work is renamed during export', async () => {
     const { page, errors } = await openKit(h);
     await waitCompiled(page);

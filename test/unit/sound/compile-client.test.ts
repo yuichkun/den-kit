@@ -24,13 +24,13 @@ class FakeWorker implements WorkerLike {
   ready(id = this.received.at(-1)!.id) {
     this.onmessage?.({ data: { id, phase: 'compiling' } });
   }
-  succeed(i = this.received.length - 1) {
+  succeed(i = this.received.length - 1, hash = this.received[i]!.hash) {
     const r = this.received[i]!;
     this.onmessage?.({
       data: {
         id: r.id,
         result: {
-          hash: r.hash,
+          hash,
           meta: {} as never,
           moduleSource: '',
           wasm: new ArrayBuffer(1),
@@ -86,6 +86,32 @@ function setup(timeoutMs?: number) {
 }
 
 describe('compile client', () => {
+  it('rejects a reply for a different hash and compiles the queued patch on a fresh worker', async () => {
+    const { client, workers } = setup();
+    const first = client.compile(gen('a'), inputs);
+    const queued = client.compile(gen('b'), inputs);
+    workers[0]!.succeed(0, 'b');
+    await expect(first).rejects.toMatchObject({ kind: 'crashed' });
+    expect(workers[0]!.terminated).toBe(true);
+    expect(client.cached('a')).toBeUndefined();
+    expect(client.cached('b')).toBeUndefined();
+    expect(workers[1]!.received[0]!.hash).toBe('b');
+    workers[1]!.succeed();
+    expect((await queued).hash).toBe('b');
+    expect(client.stats).toMatchObject({ completed: 1, failed: 1, cacheHits: 0 });
+  });
+
+  it('disposal clears cached sounds and prevents a late prime', async () => {
+    const { client, workers } = setup();
+    const compiled = client.compile(gen('a'), inputs);
+    workers[0]!.succeed();
+    const artifact = await compiled;
+    expect(client.cached('a')).toBe(artifact);
+    client.dispose();
+    client.prime(artifact);
+    expect(client.cached('a')).toBeUndefined();
+  });
+
   it('gives the first compile its full deadline after loading, and starts the next one at once', async () => {
     const { client, workers, timers } = setup();
     const first = client.compile(gen('a'), inputs);

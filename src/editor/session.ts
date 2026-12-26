@@ -109,7 +109,7 @@ import {
   type PlayableBuild,
 } from '../work/work-file.ts';
 import { samplerNode } from './sampler.ts';
-import { buildPlayable } from './playable.ts';
+import { buildPlayable, playableSnapshot, type PlayableSnapshot } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
 import { lookAt, type LookResult } from '../screen/look.ts';
 import {
@@ -273,7 +273,7 @@ export class KitSession {
     ),
   ]);
   readonly engine: AudioEngine;
-  readonly compiler: CompileClient;
+  compiler: CompileClient;
   private readonly compilerOptions: CompileClientOptions;
   /** The host's AI; null when the editor runs without one (tests). */
   bridge: AI | null = null;
@@ -439,7 +439,7 @@ export class KitSession {
               this.engineFailure.value = failure;
               this.engineState.value = state;
               this.engineMessage.value = message;
-              if (state === 'running') void this.hostedSoundRuns();
+              if (state === 'running') void this.soundRuns();
             },
             health: (message, muted) => {
               // The safety stage muted the output: for a moment, or until the patch changes.
@@ -593,12 +593,7 @@ export class KitSession {
     this.partPath.value = [];
     this.solo.value = null;
     this.patchReplaced();
-    this.afterChange(true);
-    // Reopening the same sound needs no swap. Otherwise drop the stopped work before the next one loads.
-    if (this.soundStopped.value) {
-      if (this.engine.currentHash === this.generated.value.hash) this.engine.resume();
-      else this.engine.unload();
-    }
+    this.afterChange(true, [], id !== previous.id);
   }
 
   // ---- My parts: saved parts every patch can place -----------------------------------------
@@ -1294,7 +1289,7 @@ export class KitSession {
     this.historyMoves++;
     this.doc.value = this.otherSide('undo', r.tx, r.doc);
     this.historyVersion.value++;
-    this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
+    this.afterChange(r.tx.ops.some(isStructural), r.tx.ops, this.workBack.has(r.tx.id));
     this.pruneSelection();
     if (r.tx.replaced) this.patchReplaced();
     if (r.kept.length)
@@ -1311,7 +1306,7 @@ export class KitSession {
       this.historyMoves++;
       this.doc.value = this.otherSide('redo', r.tx, r.doc);
       this.historyVersion.value++;
-      this.afterChange(r.tx.ops.some(isStructural), r.tx.ops);
+      this.afterChange(r.tx.ops.some(isStructural), r.tx.ops, this.workBack.has(r.tx.id));
       this.pruneSelection();
       if (r.tx.replaced) this.patchReplaced();
       for (const l of this.historyListeners) l('redo', r.tx);
@@ -1348,6 +1343,11 @@ export class KitSession {
    * window says so and saves nothing.
    */
   private opened(id: string, name: string) {
+    this.compiler.dispose();
+    this.compiler = markRaw(new CompileClient(this.compilerOptions));
+    this.soundWork = { pending: 0 };
+    this.compileIssues.value = [];
+    this.wasmBytes.value = 0;
     void this.lock.claim(id).then(ours => {
       if (!ours && this.doc.value.id === id)
         this.refused.value = `“${name}” is open in another den-kit window.`;
@@ -1382,7 +1382,7 @@ export class KitSession {
     for (const id of gone) delete urls[id];
     this.assetUrls.value = urls;
   }
-  private afterChange(structural: boolean, ops: readonly ResolvedOp[] = []) {
+  private afterChange(structural: boolean, ops: readonly ResolvedOp[] = [], opened = false) {
     for (const saving of this.pendingPartSaves) {
       if (
         ops.some(op => (op.op === 'addPart' || op.op === 'removePart') && op.part.id === saving.id)
@@ -1391,10 +1391,21 @@ export class KitSession {
     }
     this.scheduleSave();
     this.keepPathsValid();
-    if (!ops.length || ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'))) {
+    if (
+      opened ||
+      !ops.length ||
+      ops.some(op => op.op === 'setFile' && op.path.startsWith('assets/'))
+    ) {
       this.forgetUnusedAssets();
       void this.syncAssets();
-      if (ops.length) this.engine.setAssets(this.assetLoads());
+      if (!opened && ops.length) this.engine.setAssets(this.assetLoads());
+    }
+    if (opened) {
+      // Even identical source needs the new work's own compile, including on undo and redo.
+      this.generated.value = this.generateLive(false);
+      this.engine.unload(this.generated.value);
+      this.scheduleCompile();
+      return;
     }
     // Value-only edits go straight to AudioParams, and the plugin's screen never touches the sound: no codegen, no recompile.
     // A knob may stand for several AudioParams (each use of a part, each copy of a spread knob) or none (a use's parameter
@@ -1576,12 +1587,14 @@ export class KitSession {
 
   /** Compile a sound on a compiler of its own: the live work's compiles neither replace it nor are replaced by it. */
   async compileApart(
-    doc: PatchDocument,
+    { doc, compiler: live, sound }: PlayableSnapshot,
     generated: Generated,
     signal?: AbortSignal,
   ): Promise<Artifact> {
     signal?.throwIfAborted();
-    const hit = this.compiler.cached(generated.hash);
+    // A codebox can choose a different sound on each compile. Solo and asset sizes can change the program.
+    if (sound?.hash === generated.hash) return sound;
+    const hit = live.cached(generated.hash);
     if (hit) return hit;
     const compiler = new CompileClient(this.compilerOptions);
     const stop = () => compiler.dispose();
@@ -1589,7 +1602,7 @@ export class KitSession {
     try {
       const artifact = await compiler.compile(generated, compileInputs(doc, generated));
       signal?.throwIfAborted();
-      this.compiler.prime(artifact);
+      live.prime(artifact);
       return artifact;
     } finally {
       signal?.removeEventListener('abort', stop);
@@ -1597,28 +1610,36 @@ export class KitSession {
     }
   }
 
-  /** Compiles and loads of the sound on their way: a host that runs the audio is told once there are none. */
-  private soundWork = 0;
+  /** Only this work's compiles and loads can delay its sound. Old asset reads may still be finishing. */
+  private soundWork = { pending: 0 };
   private hostTold = false;
   /** The compiler has compiled before: its first compile also starts it. */
   private compilerStarted = false;
 
   /** Compile the current document and swap it in. Old sound keeps playing on failure. */
   async compileNow(): Promise<Artifact | null> {
-    this.soundWork++;
+    const work = this.soundWork;
+    work.pending++;
     try {
       return await this.compileAndLoad();
     } finally {
-      this.soundWork--;
+      work.pending--;
       void this.tellHostReady();
     }
   }
 
+  private compileFailed(message: string) {
+    this.compile.value = { is: 'error', message };
+    if (this.soundStopped.value) this.engine.cancelResume();
+  }
+
   private async compileAndLoad(): Promise<Artifact | null> {
+    const compiler = this.compiler;
     // Each slot's resident holds what its sound needs: a sound's length is known once it is decoded.
     const unknown = this.unknownSounds();
     if (unknown.size) {
       await this.learnFrames(unknown);
+      if (compiler !== this.compiler) return null;
       this.generated.value = this.generateLive(false);
     }
     const doc = this.doc.value,
@@ -1627,7 +1648,7 @@ export class KitSession {
       this.compileIssues.value = [];
       const blocking = generated.issues.filter(i => i.severity === 'error');
       if (blocking.length) {
-        this.compile.value = { is: 'error', message: blocking[0]!.message };
+        this.compileFailed(blocking[0]!.message);
         this.usage?.event('sound.compile', compileFacts(doc, generated, 'error', generated.issues));
       } else {
         this.compile.value = { is: 'empty' };
@@ -1639,7 +1660,7 @@ export class KitSession {
     const previous = this.compile.value;
     this.compile.value = { is: 'compiling' };
     // A sound that was compiled before is not compiled again, so nothing is recorded for it.
-    const took = this.compiler.cached(generated.hash) ? undefined : this.usage?.timed();
+    const took = compiler.cached(generated.hash) ? undefined : this.usage?.timed();
     const first = !this.compilerStarted;
     const compiled = (
       result: Parameters<typeof compileFacts>[2],
@@ -1654,7 +1675,8 @@ export class KitSession {
         );
     };
     try {
-      const artifact = await this.compiler.compile(generated, compileInputs(doc, generated));
+      const artifact = await compiler.compile(generated, compileInputs(doc, generated));
+      if (compiler !== this.compiler) return null;
       this.compilerStarted = true;
       compiled('ok', generated.issues, artifact.wasm.byteLength);
       if (this.generated.value.hash !== artifact.hash) return artifact; // a newer edit is on its way
@@ -1664,6 +1686,7 @@ export class KitSession {
       if (this.engine.running) await this.loadIntoEngine(artifact);
       return artifact;
     } catch (error) {
+      if (compiler !== this.compiler) return null;
       if (error instanceof CompileFailure) compiled(error.kind, error.issues);
       else compiled('error', []);
       if (error instanceof CompileFailure && error.kind === 'superseded') {
@@ -1677,16 +1700,14 @@ export class KitSession {
         return null;
       }
       if (this.generated.value.hash !== generated.hash) return null;
-      this.compile.value = {
-        is: 'error',
-        message: error instanceof Error ? error.message : String(error),
-      };
+      this.compileFailed(error instanceof Error ? error.message : String(error));
       this.compileIssues.value = error instanceof CompileFailure ? error.issues : [];
       return null;
     }
   }
 
   private async loadIntoEngine(artifact: Artifact) {
+    const compiler = this.compiler;
     const g = this.generated.value;
     try {
       await this.engine.load(artifact, {
@@ -1699,21 +1720,27 @@ export class KitSession {
       });
       // This version plays now: a load error it showed goes (its compile error cannot be, as it compiled).
       if (
+        compiler === this.compiler &&
         this.generated.value.hash === artifact.hash &&
         this.engine.currentHash === artifact.hash &&
         this.compile.value.is === 'error'
       )
         this.compile.value = { is: 'ok' };
     } catch (error) {
+      if (compiler !== this.compiler) return;
+      const reason = error instanceof Error ? error.message : String(error);
+      const playing = this.engine.currentHash;
       this.toast(
         'error',
-        `Audio: ${error instanceof Error ? error.message : String(error)} (the previous sound keeps playing)`,
+        `Audio: ${reason}${playing ? ' (the previous sound keeps playing)' : ''}`,
       );
       // What plays is not this patch: say so where a patch that does not compile says it, until a load succeeds.
       if (this.generated.value.hash !== artifact.hash) return;
       this.compile.value = {
         is: 'error',
-        message: `The sound of this version could not start, so den-kit keeps playing the last one that did: ${error instanceof Error ? error.message : String(error)}`,
+        message: playing
+          ? `The sound of this version could not start, so den-kit keeps playing the last one that did: ${reason}`
+          : `The sound of this version could not start: ${reason}`,
       };
     }
   }
@@ -1733,16 +1760,18 @@ export class KitSession {
 
   async enableAudio(asked = true) {
     // Counted from before the start: the engine says that it runs before the sound is loaded.
-    this.soundWork++;
+    const work = this.soundWork;
+    work.pending++;
     try {
       if (!(await this.engine.start(asked))) return false;
+      if (work !== this.soundWork) return true; // the new work loads its own sound on start
       const artifact = this.compiler.cached(this.generated.value.hash);
       if (artifact) await this.loadIntoEngine(artifact);
       // A compile already on its way loads itself once audio runs; do not start a second one.
       else if (this.compile.value.is !== 'compiling' && this.compile.value.is !== 'waiting')
         await this.compileNow();
     } finally {
-      this.soundWork--;
+      work.pending--;
       void this.tellHostReady();
     }
     return true;
@@ -1760,24 +1789,24 @@ export class KitSession {
   }
 
   /**
-   * A host's context may stop and run again with no click. When it runs, the sound that was compiled while it did
-   * not is loaded, and a host that has not been told that the sound is in place is told.
+   * A host may resume audio without a click, or a new context may start after the old one stopped.
+   * Load the sound compiled in the meantime and tell a waiting host when it is in place.
    */
-  private async hostedSoundRuns() {
-    if (!this.hostAudio) return;
+  private async soundRuns() {
     const artifact = this.compiler.cached(this.generated.value.hash);
+    const work = this.soundWork;
     // A compile or a load on its way brings its own sound in.
     if (
       artifact &&
       artifact.hash !== this.engine.currentHash &&
-      !this.soundWork &&
+      !work.pending &&
       !this.compileTimer
     ) {
-      this.soundWork++;
+      work.pending++;
       try {
         await this.loadIntoEngine(artifact);
       } finally {
-        this.soundWork--;
+        work.pending--;
       }
     }
     void this.tellHostReady();
@@ -1790,7 +1819,7 @@ export class KitSession {
    */
   private async tellHostReady() {
     const inPlace = () =>
-      !this.hostTold && this.engine.running && !this.soundWork && !this.compileTimer;
+      !this.hostTold && this.engine.running && !this.soundWork.pending && !this.compileTimer;
     if (!this.hostAudio || !inPlace()) return;
     await this.engine.settled();
     // What began meanwhile tells the host when it ends.
@@ -2206,11 +2235,12 @@ export class KitSession {
     }
   }
   private async writeWork() {
-    const doc = this.doc.value;
+    const snapshot = playableSnapshot(this);
+    const { doc } = snapshot;
     let build: PlayableBuild | undefined;
     let buildMissing: string[] = [];
     try {
-      const made = await buildPlayable(this, doc);
+      const made = await buildPlayable(this, snapshot);
       build = made.build;
       for (const note of made.notes) this.toast('warn', note);
       buildMissing = made.missing;

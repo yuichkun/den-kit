@@ -2,9 +2,9 @@
 // patch step by step and undo together, the user's edits in between stay their
 // own, steer/stop, edits that do not compile,
 // lost requests, and short prompts using the same LLM path.
-import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { AiRequests, type Outcome } from '../../../src/ai/requests.ts';
-import { LlmController, type LlmTransport } from '../../../src/ai/llm.ts';
+import { LlmController, type LlmOptions, type LlmTransport } from '../../../src/ai/llm.ts';
 import {
   MAX_LLM_TEXT,
   type AIWording,
@@ -15,6 +15,7 @@ import {
 import { FakeConnection, testWording } from '../../helpers/fake-llm-transport.ts';
 import type { WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
+import type { Artifact } from '../../../src/sound/compile/protocol.ts';
 import { clone, randomId } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
@@ -126,13 +127,17 @@ const WOBBLE = {
 
 let session: KitSession, requests: AiRequests, t: FakeTransport, llm: LlmController;
 let compileResult: Awaited<ReturnType<WorkspaceDeps['compile']>>;
-function setup(options: { stopGraceMs?: number; beforeRender?: Promise<void> } = {}) {
+function connect(options: LlmOptions) {
   session = testSession();
   session.loadStarter('bass');
   requests = new AiRequests(session);
   t = new FakeTransport();
+  llm = new LlmController(session, requests, t as unknown as LlmTransport, options);
+  session.llm = llm;
+}
+function setup(options: { stopGraceMs?: number; beforeRender?: Promise<void> } = {}) {
   compileResult = { ok: true, ms: 300 };
-  llm = new LlmController(session, requests, t as unknown as LlmTransport, {
+  connect({
     stopGraceMs: options.stopGraceMs,
     deps: {
       compile: async () => compileResult,
@@ -144,7 +149,6 @@ function setup(options: { stopGraceMs?: number; beforeRender?: Promise<void> } =
       look: async () => ({ issues: [], png: null, width: 320, height: 180, ms: 1 }),
     },
   });
-  session.llm = llm;
 }
 beforeEach(() => setup());
 const line = (id: string) => requests.history.value.find(o => o.id === id)!;
@@ -155,6 +159,84 @@ const snapshot = () => {
     Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
   return JSON.stringify({ ...d, revision: 0, nodes: sort(d.nodes), edges: sort(d.edges) });
 };
+
+describe("the workers that check the AI's edits", () => {
+  function workers(afterReply?: (hash: string) => void) {
+    const stopCompiler = vi.fn();
+    const stopRenderer = vi.fn();
+    const render = vi.fn();
+    connect({
+      createCompileWorker: () => ({
+        onmessage: null,
+        onerror: null,
+        postMessage({ id, hash }) {
+          const result = { hash, compileMs: 1 } as Artifact;
+          this.onmessage?.({ data: { id, result } });
+          afterReply?.(hash);
+        },
+        terminate: stopCompiler,
+      }),
+      createRenderWorker: () => ({
+        onmessage: null,
+        onerror: null,
+        postMessage({ id }) {
+          render();
+          const report = analyse([new Float32Array(9600)], 48000);
+          this.onmessage?.({ data: { id, report, renderMs: 1 } });
+        },
+        terminate: stopRenderer,
+      }),
+    });
+    return { stopCompiler, stopRenderer, render };
+  }
+
+  it('shares the checked sound with the live work and drops both idle workers on a switch', async () => {
+    const { stopCompiler, stopRenderer } = workers();
+    const { id } = llm.run('Wobble the cutoff');
+    expect((await t.call(id, 'edit', 'kit_apply_ops', WOBBLE)).success).toBe(true);
+    expect((await t.call(id, 'listen', 'kit_listen', {})).success).toBe(true);
+    t.done(id);
+    const hash = session.generated.value.hash;
+    expect(session.compiler.cached(hash)).toBeDefined();
+    session.loadStarter('pad');
+    expect(stopCompiler).toHaveBeenCalledOnce();
+    expect(stopRenderer).toHaveBeenCalledOnce();
+    expect(session.compiler.cached(hash)).toBeUndefined();
+  });
+
+  it('ignores a compile that resolved just before switching works', async () => {
+    let checked = '';
+    workers(hash => {
+      checked = hash;
+      session.loadStarter('pad');
+    });
+    const { id } = llm.run('Wobble the cutoff');
+    const edit = await t.call(id, 'edit', 'kit_apply_ops', WOBBLE);
+    t.done(id, 'interrupted');
+    expect(edit.success).toBe(false);
+    expect(checked).toBeTruthy();
+    expect(session.compiler.cached(checked)).toBeUndefined();
+  });
+
+  it('cancels a listen if the work changes while its inputs are being prepared', async () => {
+    const { render } = workers();
+    const { id } = llm.run('Listen');
+    const listening = t.call(id, 'listen', 'kit_listen', {});
+    session.loadStarter('pad');
+    const result = await listening;
+    t.done(id, 'interrupted');
+    expect(render).not.toHaveBeenCalled();
+    expect(result.success).toBe(false);
+  });
+
+  it('refuses a late sub-agent call while the previous request is stopping', () => {
+    const { id } = llm.run('Listen');
+    session.loadStarter('pad');
+    t.emit({ t: 'tool.call', id, agent: 'late', callId: 'listen', tool: 'kit_listen', args: {} });
+    expect(t.results.at(-1)?.output).toMatchObject({ success: false });
+    t.done(id, 'interrupted');
+  });
+});
 
 describe('checking music edits', () => {
   it('reports parallel checks once and keeps showing the remaining activity', async () => {
