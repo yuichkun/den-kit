@@ -73,7 +73,37 @@ const doc = shallowRef<PatchDocument | null>(null);
 const generated = shallowRef<Generated | null>(null);
 const held = ref<number[]>([]);
 let artifact: Artifact | null = null;
+// Moving a control retries a muted sound. During a drag the engine can silence it again without
+// another notification. Clear the notice once a retry has gone a short time without another fault.
+type MuteNotice = { is: 'muted' } | { is: 'retrying'; timer: number };
+const muteNotice = shallowRef<MuteNotice | null>(null);
+function cancelHide() {
+  if (muteNotice.value?.is === 'retrying') clearTimeout(muteNotice.value.timer);
+}
+function showMute(muted: boolean) {
+  cancelHide();
+  if (muted) muteNotice.value = { is: 'muted' };
+  else if (muteNotice.value) {
+    const faults = engine.stats.healthEvents;
+    muteNotice.value = {
+      is: 'retrying',
+      timer: window.setTimeout(() => {
+        if (engine.stats.healthEvents === faults) muteNotice.value = null;
+        else showMute(false);
+      }, 350),
+    };
+  }
+}
+const soundNotice = computed(() => {
+  if (state.value !== 'playing') return '';
+  if (stopped.value && muteNotice.value?.is !== 'muted')
+    return 'Sound is stopped. Play a note, and it plays again.';
+  return muteNotice.value
+    ? 'Sound is muted for safety. Move the last control back. If you still hear nothing, reload the page.'
+    : '';
+});
 const engine = new AudioEngine({
+  health: (_, muted) => showMute(muted),
   stopped: value => {
     stopped.value = value;
   },
@@ -415,6 +445,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', resume, true);
   window.removeEventListener('keydown', resume, true);
   keys.stop();
+  cancelHide();
   for (const timer of partTimers.values()) clearTimeout(timer);
   void midi?.then(stop => stop());
   void engine.dispose();
@@ -427,9 +458,7 @@ onBeforeUnmount(() => {
       <ActivityIndicator />{{ loading }}
     </p>
     <p v-if="partsNotice" class="notice" data-testid="player-parts-message">{{ partsNotice }}</p>
-    <p v-if="stopped && state === 'playing'" class="notice stopped" role="status">
-      Sound is stopped. Play a note, and it plays again.
-    </p>
+    <p v-if="soundNotice" class="notice sound" role="status">{{ soundNotice }}</p>
     <PluginWindow
       v-if="spec"
       class="window"
@@ -488,7 +517,7 @@ body,
     sans-serif;
   text-align: center;
 }
-.stopped {
+.sound {
   pointer-events: none;
 }
 .window {
