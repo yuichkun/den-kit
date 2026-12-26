@@ -15,13 +15,14 @@ const PERSON: Author = { kind: 'human' };
 const lead: Author = { kind: 'ai-llm', take: 'rq1', trace: 'rq1' };
 const member: Author = { kind: 'ai-llm', take: 'rq1', trace: 'rq1-m1' };
 
-function work() {
+function work(setup: Intent[] = []) {
   const doc = applyIntents(
     emptyDocument('t', 't'),
     [
       { op: 'addNode', node: { id: 'osc1', type: 'den.oscillator' } },
       { op: 'addNode', node: { id: 'filter1', type: 'den.filter' } },
       { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      ...setup,
     ],
     catalog,
   ).doc;
@@ -36,12 +37,12 @@ function work() {
     return r;
   };
   const undo = () => {
-    const r = state.history.undo(state.doc);
+    const r = state.history.undo(state.doc, { catalog });
     if (r && 'doc' in r) state.doc = r.doc;
     return r;
   };
   const redo = () => {
-    const r = state.history.redo(state.doc);
+    const r = state.history.redo(state.doc, { catalog });
     if (r) state.doc = r.doc;
     return r;
   };
@@ -435,8 +436,8 @@ describe('undoing every step gives back the work before the request', () => {
   const snap = (doc: PatchDocument) => ({ ...structuredClone(doc), revision: 0 });
   // The AI edits, the person edits, the AI edits again: two steps, the request on top.
   // Undo one step at a time against what the work was, then redo everything and undo again.
-  function check(first: Intent[], person: Intent[], second: Intent[]) {
-    const w = work();
+  function check(first: Intent[], person: Intent[], second: Intent[], setup: Intent[] = []) {
+    const w = work(setup);
     const before = snap(w.state.doc);
     ai(w, first);
     const afterFirst = snap(w.state.doc);
@@ -495,6 +496,55 @@ describe('undoing every step gives back the work before the request', () => {
     );
     expect(requestUndone.nodes.gain1).toBeDefined();
     expect(Object.values(requestUndone.edges).some(e => e.from.node === 'gain1')).toBe(true);
+  });
+
+  it.each(['another pad', 'a cable', 'a pad after an AI cable'])(
+    'an XY pad and %s can use the same knobs independently',
+    usage => {
+      const bindings = { x: 'knob1', y: 'knob2' };
+      const cable: Intent = {
+        op: 'connect',
+        from: { node: 'knob1', port: 'out' },
+        to: { node: 'filter1', port: 'cutoff' },
+      };
+      const { requestUndone } = check(
+        [
+          { op: 'addNode', node: { id: 'aiPad', type: 'ui.xy' } },
+          { op: 'setXYBindings', node: 'aiPad', bindings },
+          ...(usage === 'a pad after an AI cable' ? [cable] : []),
+        ],
+        [usage === 'a cable' ? cable : { op: 'setXYBindings', node: 'myPad', bindings }],
+        [{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }],
+        [
+          { op: 'addNode', node: { id: 'gain1', type: 'kit.gain' } },
+          { op: 'addNode', node: { id: 'knob1', type: 'ui.knob' } },
+          { op: 'addNode', node: { id: 'knob2', type: 'ui.knob' } },
+          { op: 'addNode', node: { id: 'myPad', type: 'ui.xy' } },
+        ],
+      );
+      expect(requestUndone.nodes.aiPad).toBeUndefined();
+      if (usage !== 'a cable') expect(requestUndone.nodes.myPad?.xyBindings).toEqual(bindings);
+      expect(Object.keys(requestUndone.edges)).toHaveLength(usage === 'a cable' ? 1 : 0);
+    },
+  );
+
+  it('keeps a patch-only knob published when the person moves it on the plugin', () => {
+    const panel = { x: 10, y: 10, w: 84, h: 96 };
+    const rect = { ...panel, x: 200 };
+    const { requestUndone } = check(
+      [
+        { op: 'setPatchOnly', node: 'knob1', patchOnly: false },
+        { op: 'setPanel', node: 'knob1', panel },
+      ],
+      [{ op: 'setRect', id: 'knob1', rect }],
+      [{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }],
+      [
+        { op: 'addNode', node: { id: 'gain1', type: 'kit.gain' } },
+        { op: 'addNode', node: { id: 'knob1', type: 'ui.knob', patchOnly: true } },
+      ],
+    );
+    expect(requestUndone.nodes.knob1?.panel).toEqual(rect);
+    expect(requestUndone.nodes.knob1?.patchOnly).toBeUndefined();
   });
 
   it('a value the person sets on a module the AI added', () => {

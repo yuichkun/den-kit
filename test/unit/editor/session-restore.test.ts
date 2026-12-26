@@ -247,8 +247,13 @@ export default defineSubgraph(() => ({
       },
     ];
   const filter = published('filter2', 'den.filter', 'resonance');
+  const place = (node: string): Intent => ({ op: 'move', node, pos: { x: 0, y: 342 } });
   const scenarios: Record<string, { setup?: Step; request: Step[]; edit: Step }> = {
     'publish the input of a new module': { request: [drive], edit: knob('drive1', 'gain') },
+    'publish a new module’s input after the request placed it': {
+      request: [drive, place('drive1')],
+      edit: knob('drive1', 'gain'),
+    },
     'publish a disconnected input': {
       request: [{ op: 'disconnectInput', to: { node: 'cut1', port: 'octaves' } }],
       edit: knob('cut1', 'octaves'),
@@ -315,10 +320,34 @@ export default defineSubgraph(() => ({
       edit: { op: 'setLabel', node: 'knob1', label: 'Peak' },
     },
     'move a filter knob published with its module': {
-      request: [filter],
+      request: [filter, place('filter2')],
       edit: { op: 'setRect', id: 'knob1', rect: { ...panel, x: 200 } },
     },
   };
+  it('keeps a manually placed knob on top of the request’s knob after redo', () => {
+    const s = session(memoryStorage());
+    s.restore('bass');
+    const ai = { author: { kind: 'ai-llm', take: 'rq' }, group: 'rq' } as const;
+    const add = (node: string, port: string) =>
+      controlFor(s.doc.value, catalog, { node, port, panel, publish: true }).intents;
+    expect(s.commit(add('filter1', 'resonance'), ai).ok).toBe(true);
+    expect(s.commit(add('gain1', 'gain')).ok).toBe(true);
+    expect(s.commit([{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }], ai).ok).toBe(
+      true,
+    );
+    const end = s.doc.value;
+    expect(end.ui.order).toEqual(['knob1', 'knob2']);
+    expect(s.undo()?.group).toBe('rq');
+    expect(s.doc.value.ui.order).toEqual(['knob2']);
+    const manual = s.doc.value;
+    s.undo();
+    expect(s.doc.value.ui.order).toEqual([]);
+    s.redo();
+    expect(s.doc.value).toEqual({ ...manual, revision: s.doc.value.revision });
+    s.redo();
+    expect(s.doc.value).toEqual({ ...end, revision: s.doc.value.revision });
+  });
+
   it('keeps only the moved control and its target from the same batch', () => {
     const s = session(memoryStorage());
     s.restore();

@@ -23,10 +23,14 @@ export interface Change {
 const input = ({ node, port }: PortRef) => `node:${node}/in:${port}`;
 const output = ({ node, port }: PortRef) => `node:${node}/out:${port}`;
 
-/** Publishing occupies an input like a cable. An axis uses a control's output, not its current value. */
-function controlKeys({ binding, xyBindings }: Pick<PatchNode, 'binding' | 'xyBindings'>) {
+/** A published control occupies its input. A pad uses a knob independently of cables and other pads. */
+function controlKeys({
+  id,
+  binding,
+  xyBindings,
+}: Pick<PatchNode, 'id' | 'binding' | 'xyBindings'>) {
   if (binding) return [input(binding)];
-  if (xyBindings) return [xyBindings.x, xyBindings.y].map(node => output({ node, port: 'out' }));
+  if (xyBindings) return [xyBindings.x, xyBindings.y].map(node => `node:${node}/axis/${id}`);
   return [];
 }
 
@@ -58,8 +62,9 @@ export function keysOf(op: ResolvedOp): ChangeKey[] {
       if (op.field === 'iface') return [];
       const keys = [`node:${op.node}/${op.field}`];
       if (op.field === 'binding' || op.field === 'xyBindings')
-        for (const value of [op.from, op.to]) keys.push(...controlKeys({ [op.field]: value }));
-      if (op.field === 'patchOnly') keys.push(output({ node: op.node, port: 'out' }));
+        for (const value of [op.from, op.to])
+          keys.push(...controlKeys({ id: op.node, [op.field]: value }));
+      if (op.field === 'patchOnly') keys.push(`node:${op.node}/axis`, `node:${op.node}/panel`);
       if (op.field === 'ports') {
         const from = op.from as PatchNode['ports'];
         const to = op.to as PatchNode['ports'];
@@ -117,6 +122,7 @@ export function describeKey(key: ChangeKey): string {
             : kind === 'doc'
               ? `the work's ${rest.join('/') || 'name'}`
               : `the plugin's ${rest.join('/')}`;
+  if (rest[0] === 'axis') return `${what} (XY pad${rest[1] ? ' ' + rest[1] : ''})`;
   const field = kind === 'doc' || kind === 'ui' ? '' : rest.join('/');
   return field ? `${what} (${field.replace(/^(value|config|in|out):/, '')})` : what;
 }

@@ -634,6 +634,7 @@ export function applyResolvedOps(
     ops.some(
       o =>
         (o.op === 'setUi' && o.field === 'order') ||
+        (o.op === 'setField' && o.field === 'panel') ||
         ((o.op === 'addNode' || o.op === 'removeNode') && o.node.panel),
     )
   )

@@ -12,7 +12,7 @@
 // else changed the same thing later: that later change is kept and reported,
 // and the operation it kept joins the later step, so undoing every step always
 // gives back the work as it was before them.
-import { checkBindings } from './bindings.ts';
+import { checkBindings, controlFamily } from './bindings.ts';
 import type { Catalog } from './catalog.ts';
 import { WORK_LIMITS } from './files.ts';
 import {
@@ -247,6 +247,23 @@ export class History {
       if (left.has(i) && left.get(i)! <= host) return;
       left.set(i, host);
       for (const j of prerequisites(tx.ops, stamps, i)) keep(j, host);
+      // Keep a new module where it was when the person used it, and a
+      // control wired to what it drove then. Later edits can still go.
+      const op = tx.ops[i]!;
+      if (op.op === 'addNode' && host >= 0) {
+        const until = stampsOf(this.undoStack[host]!).find(stamp => stamp > stamps[i]!)!;
+        for (let j = i + 1; j < tx.ops.length && stamps[j]! < until; j++) {
+          const edit = tx.ops[j]!;
+          if (edit.op === 'setField' && edit.field === 'pos' && edit.node === op.node.id)
+            keep(j, host);
+          if (
+            (edit.op === 'addEdge' || edit.op === 'removeEdge') &&
+            edit.edge.from.node === op.node.id &&
+            controlFamily(op.node.type)
+          )
+            keep(j, host);
+        }
+      }
     };
     for (let i = tx.ops.length - 1; i >= 0; i--) {
       const op = tx.ops[i]!;
@@ -276,6 +293,17 @@ export class History {
     }
     const problem = options.check?.(next);
     if (problem) return { error: dependsOn(tx) };
+    // A later placement can keep the order operation without keeping every
+    // control in it. Replaying the additions alone would put them on top.
+    const order = doc.ui.order;
+    if (
+      left.size &&
+      (order.length !== next.ui.order.length || order.some((id, i) => id !== next.ui.order[i]))
+    ) {
+      const restore: ResolvedOp = { op: 'setUi', field: 'order', from: next.ui.order, to: order };
+      undone.push(restore);
+      inverse.unshift(invert(restore));
+    }
     this.undoStack.pop();
     tx.ops.forEach((op, i) => {
       const host = left.get(i);
