@@ -173,11 +173,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   let started = false;
   /** The account's answer is to be read. */
   let unread = false;
-  /**
-   * Replaced at a sign-in or sign-out so a reply for an earlier session is ignored. If the session
-   * expires with an edit pending, the person may still press Sign out and needs to know it was lost.
-   */
-  let session = { unsaved: false };
+  /** A reply for an earlier session is ignored. */
+  let session = 0;
   /** Installs the receiver has deleted since den-kit opened. */
   const forgotten = new Set<string>();
   let clearing: Promise<void> = Promise.resolve();
@@ -284,14 +281,14 @@ export function pageConsent(parts: ConsentParts): PageConsent {
 
   /** The person is seen to be signed in. Their account's answer is read again each time: it may have changed elsewhere. */
   function seenIn() {
-    if (!kept.account) session = { unsaved: false };
+    if (!kept.account) session++;
     unread = true;
     void change(signedIn(kept));
   }
 
   /** The person is seen to be signed out: there is no account whose answer is to be read. */
   function seenOut() {
-    session = { unsaved: session.unsaved || kept.account?.is === 'unsent' };
+    session++;
     unread = false;
     void change(signedOut(kept, env));
   }
@@ -565,9 +562,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
           if (kept.account?.is === 'unsent')
             await Promise.race([beforeSignOut(base), sleep(WAIT.signOutMs)]).catch(() => undefined);
           await base.signOut();
-          const unsaved = kept.account?.is === 'unsent' || session.unsaved;
-          seen(false);
-          if (unsaved) return 'data-unsaved';
+          seenOut();
+          await written.catch(() => undefined);
         },
         fetch: (path, init) => base.fetch(path, init),
         shareUrl: id => base.shareUrl(id),

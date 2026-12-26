@@ -75,19 +75,6 @@ it('keeps sign-in and sign-out available after failures and clears the email on 
   expect(view.info).toEqual(signedOut);
 });
 
-it('shows a signed-out account and how to check a data change that could not be confirmed', async () => {
-  const account = host();
-  vi.mocked(account.state).mockResolvedValueOnce(signedIn);
-  vi.mocked(account.signOut).mockResolvedValueOnce('data-unsaved');
-  const changed = vi.fn();
-  const view = accountSettings(account, changed);
-  await view.run('check');
-  await view.run('sign-out');
-  expect(view.info).toEqual(signedOut);
-  expect(view.error).toMatch(/sign in again.*settings.*data/i);
-  expect(changed).toHaveBeenCalledExactlyOnceWith('out');
-});
-
 it('tells a sign-in with what it was started from, also after the page was left for it, and a sign-out', async () => {
   const kept = new Map<string, string>();
   vi.stubGlobal('sessionStorage', {

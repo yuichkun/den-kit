@@ -177,7 +177,7 @@ export function storyConsent(
         untold: [],
       }),
     told: async () => {
-      if (state.is === 'answered') change({ ...state, untold: [] });
+      if (state.is === 'answered') change({ ...state, untold: [], unconfirmed: false });
     },
     onChange(listener) {
       listeners.add(listener);

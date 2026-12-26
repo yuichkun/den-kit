@@ -52,11 +52,8 @@ export function accountSettings(
     try {
       if (action === 'sign-out' || action === 'cancel') {
         keepStartedFrom(null);
-        const result = await withDeadline(90_000, () => account.signOut());
+        await withDeadline(90_000, () => account.signOut());
         view.info = { signedIn: false, features: [] };
-        if (result === 'data-unsaved')
-          view.error =
-            'You signed out, but your data settings may not have reached your account. Sign in again and check Settings → Data.';
         if (action === 'sign-out') changed?.('out');
         return;
       }

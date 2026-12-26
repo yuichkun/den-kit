@@ -9,7 +9,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { AIAccess, AISettings, AISettingsControl, AIWay } from '../host/ai.ts';
 import type { AppBuild, DataKind, Lifecycle } from '../host/index.ts';
 import type { accountSettings } from './account-settings.ts';
-import { dataChoice, dataText, type DataConsentView } from './data-consent.ts';
+import { DATA_UNCONFIRMED, dataChoice, dataText, type DataConsentView } from './data-consent.ts';
 import {
   choiceText,
   effortLabel,
@@ -988,6 +988,7 @@ onBeforeUnmount(() => {
               </p>
             </div>
             <p v-if="account.error" class="error" role="alert">{{ account.error }}</p>
+            <p v-if="data?.state?.unconfirmed" class="error" role="alert">{{ DATA_UNCONFIRMED }}</p>
             <div class="card">
               <span class="avatar" :class="{ in: account.info?.signedIn }" aria-hidden="true">
                 <svg viewBox="0 0 24 24">

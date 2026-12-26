@@ -16,7 +16,10 @@ export type DataChoice = Record<DataKind, boolean>;
  */
 export const CONSENT_VERSION = 1;
 
-export type ConsentState =
+/** A session ended before the account confirmed a change. Tell the person even if they need to answer again. */
+export type ConsentState = { unconfirmed?: boolean } & ConsentAnswer;
+
+type ConsentAnswer =
   /** The person has not answered this question: den-kit asks, and until then nothing is recorded or sent. */
   | { is: 'asking' }
   | {
@@ -80,7 +83,7 @@ export interface Consent {
    * answer before stays in force.
    */
   set(choice: DataChoice): Promise<void>;
-  /** The person has been told what `untold` lists. */
+  /** The person has seen the notices about an unconfirmed change or what the account turned on. */
   told(): Promise<void>;
   /** The state changed: by `set` or `told`, by signing in or out, or because the account's answer changed elsewhere. */
   onChange(listener: () => void): () => void;

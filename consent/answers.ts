@@ -65,6 +65,8 @@ export interface Kept {
   forgetting: string[];
   /** What the account's answer turned on here that the person has not been told of. */
   untold: DataKind[];
+  /** The person has not yet seen that a session ended with a change still to send. */
+  unconfirmed: boolean;
   /** The record names the receiver has stopped; `*` when it has stopped all. */
   off: string[] | '*';
   /** Records let go unsent since the last run began. */
@@ -83,6 +85,7 @@ export const nothingKept = (): Kept => ({
   used: [],
   forgetting: [],
   untold: [],
+  unconfirmed: false,
   off: [],
   lost: { dropped: 0, invalid: 0, off: 0 },
 });
@@ -150,6 +153,7 @@ export function readKept(text: string | null): Kept {
     used: ids(data.used),
     forgetting: ids(data.forgetting),
     untold: DATA_KINDS.filter(kind => Array.isArray(untold) && untold.includes(kind)),
+    unconfirmed: data.unconfirmed === true,
     off:
       data.off === '*'
         ? '*'
@@ -200,9 +204,11 @@ export const allowsCrashes = (kept: Kept): boolean => inForce(kept)?.answer.cras
 /** What den-kit is told (src/host/consent.ts, ConsentState). */
 export function stateOf(kept: Kept): ConsentState {
   const force = inForce(kept);
-  if (!force) return { is: 'asking' };
+  const notice = kept.unconfirmed ? { unconfirmed: true } : {};
+  if (!force) return { is: 'asking', ...notice };
   return {
     is: 'answered',
+    ...notice,
     of: force.of,
     usage: force.answer.usage && kept.install ? { install: kept.install.id } : null,
     crashes: force.answer.crashes,
@@ -261,6 +267,8 @@ export function answered(kept: Kept, choice: DataChoice, env: Env, basis = kept.
         updatedAt: kept.account.is === 'unknown' ? null : kept.account.updatedAt,
       },
       untold: [],
+      // The session may have expired while the host saved this change.
+      unconfirmed: kept.unconfirmed || (!!basis && !current),
     },
     first ? 'first' : 'settings',
     env,
@@ -268,9 +276,11 @@ export function answered(kept: Kept, choice: DataChoice, env: Env, basis = kept.
   return given.usage ? next : forgetSent(next);
 }
 
-/** The person has been told what the account's answer turned on here. */
+/** The person has seen the notices about their data settings. */
 export function told(kept: Kept): Kept {
-  return kept.untold.length ? { ...kept, untold: [] } : kept;
+  return kept.untold.length || kept.unconfirmed
+    ? { ...kept, untold: [], unconfirmed: false }
+    : kept;
 }
 
 /** The person is seen to be signed in. Their account's answer is not known yet, so the device's stays in force. */
@@ -335,7 +345,8 @@ export function accountHas(kept: Kept, answer: Answer, updatedAt: number): Kept 
  */
 export function signedOut(kept: Kept, env: Env): Kept {
   if (!kept.account) return kept;
-  return settle({ ...kept, account: null, untold: [], install: null }, 'signout', env);
+  const unconfirmed = kept.unconfirmed || kept.account.is === 'unsent';
+  return settle({ ...kept, account: null, untold: [], unconfirmed, install: null }, 'signout', env);
 }
 
 /** A run of the install begins: it says how the install began and what was lost, and neither is said again. */

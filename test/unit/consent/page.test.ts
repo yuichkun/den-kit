@@ -711,7 +711,8 @@ describe('with an account', () => {
     api.state.answer = request => (request.method === 'PUT' ? api.json(503, {}) : null);
     await consent.set({ usage: false, crashes: false });
     await settle();
-    expect(await account.signOut()).toBe('data-unsaved');
+    await account.signOut();
+    expect(await consent.state()).toMatchObject({ unconfirmed: true });
     expect(api.state.signedIn).toBe(false);
     api.state.answer = null;
     api.state.signedIn = true;
@@ -720,20 +721,28 @@ describe('with an account', () => {
     expect(api.state.consent).toEqual(answer(true, true));
   });
 
-  it('still reports an unsaved edit when the session expires just before sign-out', async () => {
+  it('keeps the notice across automatic checks and reopening after the session expires', async () => {
     const { open, api } = device();
     api.state.signedIn = true;
     api.state.consent = answer(true, true);
-    const { consent, account } = open();
+    const { consent } = open();
     await consent.state();
-    api.state.signedIn = false;
+    api.state.answer = () => api.json(503, {});
     await consent.set({ usage: false, crashes: false });
     await settle();
-    expect(await account.signOut()).toBe('data-unsaved');
-    api.state.signedIn = true;
-    await account.state();
+    api.state.signedIn = false;
+    api.state.answer = null;
+    const expired = open();
+    await expired.consent.state();
     await settle();
-    expect(await account.signOut()).toBeUndefined();
+    expect(await expired.consent.state()).toMatchObject({ unconfirmed: true });
+    const again = open();
+    expect(await again.account.state()).toMatchObject({ signedIn: false });
+    expect(await again.consent.state()).toMatchObject({ unconfirmed: true });
+    await again.consent.told();
+    await settle();
+    expect((await open().consent.state()).unconfirmed).toBeFalsy();
+    expect(api.state.consent).toEqual(answer(true, true));
   });
 
   it('goes on under a new install ID after a sign-out, and still sends what waited from before', async () => {
@@ -931,7 +940,8 @@ describe('with an account', () => {
     const out = account.signOut();
     await settle();
     await time.advance(WAIT.signOutMs);
-    expect(await out).toBe('data-unsaved');
+    await out;
+    expect(await consent.state()).toMatchObject({ unconfirmed: true });
     await settle();
     api.state.signedIn = true;
     await account.state();

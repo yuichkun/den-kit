@@ -111,8 +111,8 @@ export interface AccountSession {
   state(): Promise<{ signedIn: boolean; email?: string; features: string[] }>;
   /** Where to return if signing in takes the person away from the editor. */
   signIn(returnTo?: 'settings' | 'share' | 'feedback'): Promise<void>;
-  /** Also cancels a sign-in still waiting for the browser. Reports when sign-out succeeded but the account could not confirm a change to data settings. */
-  signOut(): Promise<void | 'data-unsaved'>;
+  /** Also cancels a sign-in still waiting for the browser. */
+  signOut(): Promise<void>;
   /** A /v1/ request with the host's session. A signed-out request returns the service's 401. */
   fetch(path: string, init?: RequestInit): Promise<Response>;
 }

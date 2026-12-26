@@ -214,6 +214,19 @@ describe('with an account', () => {
     expect(accountSays(kept, no, e, 1).account).toEqual({ is: 'read', answer: no, updatedAt: 1 });
   });
 
+  it('reports a change being saved when the account session expires', () => {
+    const e = env();
+    const before = accountSays(signedIn(answered(nothingKept(), yes, e)), yes, e, 1);
+    const here = answered(signedOut(before, e), no, e, before.account);
+    expect(stateOf(here)).toMatchObject({
+      of: 'device',
+      usage: null,
+      crashes: false,
+      unconfirmed: true,
+    });
+    reread(here);
+  });
+
   it('turns off in the device answer what is turned off while signed in, and turns nothing on there', () => {
     const e = env();
     const device = answered(nothingKept(), { usage: true, crashes: false }, e);
@@ -229,7 +242,10 @@ describe('with an account', () => {
     const account = accountSays(signedIn(nothingKept()), yes, e);
     const changed = answered(account, { usage: true, crashes: false }, e);
     expect(changed.device).toBeNull();
-    expect(stateOf(signedOut(changed, e))).toEqual({ is: 'asking' });
+    const out = signedOut(changed, e);
+    expect(stateOf(out)).toEqual({ is: 'asking', unconfirmed: true });
+    reread(out);
+    expect(stateOf(told(out))).toEqual({ is: 'asking' });
   });
 
   it('takes the answer to its question as the answer of the device too', () => {

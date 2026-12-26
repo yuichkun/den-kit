@@ -1,11 +1,13 @@
 // What den-kit says about the data it may send (src/host/consent.ts), in the same words on its question
-// (DataConsent.vue), in Settings and in the notice that this device began to send (DataNotice.vue), and
+// (DataConsent.vue), in Settings and in notices about the account's answer (DataNotice.vue), and
 // the host's answer as those screens show it.
 import { shallowReactive } from 'vue';
 import { withDeadline } from '../work/deadline.ts';
 import type { Consent, ConsentState, DataChoice, DataKind } from '../host/index.ts';
 
 export const DATA_TITLE = 'Help improve den-kit';
+export const DATA_UNCONFIRMED =
+  'Your data settings may not have reached your account. Check Settings → Data while signed in.';
 
 /** Each kind of data, as den-kit names it and says what it holds. */
 export const dataText = (
@@ -96,7 +98,7 @@ export function dataConsent(consent: Consent) {
       view.busy = false;
     }
   }
-  /** The person has seen what this device began to send. */
+  /** The person has seen the notices about their data settings. */
   async function told() {
     try {
       await consent.told();

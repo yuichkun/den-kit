@@ -988,7 +988,7 @@ const covered = computed(() => starting.value || session.engineState.value !== '
     <Teleport :to="openDialog?.dialog" :disabled="!openDialog?.dialog">
       <div class="toasts" :class="{ raised: covered }">
         <DataNotice
-          v-if="begun.length && data"
+          v-if="data && !settingsOpen && (begun.length || data.state?.unconfirmed)"
           :data="data"
           :kinds="begun"
           @settings="settingsForData"
