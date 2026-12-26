@@ -24,7 +24,7 @@ import {
 import { CONTROL_OF } from '../work/skins.ts';
 import type { TextElement, UiElement } from '../work/ui.ts';
 import { SHOWCASE_ASSETS } from './showcase/assets.ts';
-import { freeSpot, freshId, knobConfig } from './controls.ts';
+import { controlSettings, freeSpot, freshId } from './controls.ts';
 import type { Rect } from './spec.ts';
 
 export class FaceError extends Error {
@@ -234,19 +234,10 @@ export function faceIntents(
     const widget: NewNode = {
       id,
       ...appearance,
+      ...controlSettings(use, port),
       panel,
       pos: { x: use.pos.x - 240, y: use.pos.y + i * 56 },
     };
-    const current = use.values[port.id];
-    if (port.type === 'gate') widget.values = { value: Boolean(current ?? port.default) };
-    else {
-      const config = knobConfig(port),
-        { min, max } = config;
-      widget.config = config;
-      widget.values = {
-        value: Math.min(max, Math.max(min, Number(current ?? port.default ?? min))),
-      };
-    }
     controls.push(
       { op: 'addNode', node: widget },
       {

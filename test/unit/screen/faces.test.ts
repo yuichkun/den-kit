@@ -18,7 +18,7 @@ import {
   type Intent,
 } from '../../../src/work/ops.ts';
 import { documentHash, parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
-import type { PartFace, PatchDocument } from '../../../src/work/schema.ts';
+import { edgesInto, type PartFace, type PatchDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { UiCheckError } from '../../../src/work/ui.ts';
 import { validate } from '../../../src/work/validate.ts';
@@ -83,11 +83,47 @@ describe('putting a face on the plugin', () => {
       ),
     )!;
     expect(reso.values.value).toBe(3);
-    expect(reso.config).toMatchObject({ min: 0.5, max: 10 });
+    expect(reso.config).toMatchObject({ min: 0.5, max: 10, initial: 0.707 });
     expect(members.some(id => after.ui.elements[id]?.kind === 'text')).toBe(true);
     // The knob drives the part: still one cable per input, and it compiles.
     expect(validate(after, catalog).issues.filter(i => i.severity === 'error')).toEqual([]);
     expect(generate(after, catalog).source).not.toBe('');
+  });
+  it.each([
+    ['percussion', ['penv1', 'pdepth1'], 24],
+    ['bass', ['fenv1', 'fdepth1'], 3],
+  ] as const)('extends the dial ranges to keep the %s envelope settings', (kind, ids, depth) => {
+    const part = apply(starter(kind, catalog), { op: 'makePart', ids: [...ids], node: 'env1' }).doc;
+    const on = put(part, 'env1').doc;
+    const knob = (port: string) => on.nodes[edgesInto(on, 'env1', port)[0]!.from.node]!;
+    expect(knob('b')).toMatchObject({
+      values: { value: depth },
+      config: { min: -2, max: depth, initial: depth },
+    });
+    if (kind === 'percussion')
+      expect(knob('attack')).toMatchObject({
+        values: { value: 0 },
+        config: { min: 0, scale: 'linear', initial: 0 },
+      });
+  });
+  it('keeps a reversed slider running in the same direction with a separate reset value', () => {
+    const part = apply(
+      starter('bass', catalog),
+      {
+        op: 'addNode',
+        node: { id: 'v1', type: 'kit.value', config: { min: 8, max: -3, initial: 6 } },
+      },
+      { op: 'makePart', ids: ['v1'], id: 'level', node: 'level1' },
+      { op: 'setValue', node: 'level1', port: 'value', value: 5 },
+    ).doc;
+    const face = defaultFace(part.parts.level!, catalog.inputs(part.nodes.level1!));
+    face.controls[0]!.type = 'ui.slider';
+    const on = put(apply(part, { op: 'updatePart', part: 'level', face }).doc, 'level1').doc;
+    expect(on.nodes[edgesInto(on, 'level1', 'value')[0]!.from.node]).toMatchObject({
+      type: 'ui.slider',
+      config: { min: 8, max: -3, initial: 6 },
+      values: { value: 5 },
+    });
   });
   it('leaves a modulation cable in place, names the skipped control, and makes the other knob', () => {
     const doc = apply(

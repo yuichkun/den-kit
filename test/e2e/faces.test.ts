@@ -83,6 +83,12 @@ describe('faces', () => {
       value,
       'its AudioParam follows',
     );
+    await knob.locator('.dial').dblclick();
+    const reset = await page.evaluate(
+      id => (window as any).__kit.doc.value.nodes[id].values.value,
+      reso,
+    );
+    assert.ok(Math.abs(reset - 0.707) < 1e-6, `the face's knob reset to ${reset}`);
     await page.waitForTimeout(300);
     assert.equal(await compiles(page), started, 'playing a face does not recompile');
     // Edit: drop the cutoff knob from the face on the plugin, then save what is left as the part's face.
@@ -186,7 +192,7 @@ describe('faces', () => {
       '1',
       'the field shows the range as it still is',
     );
-    // Out again: the face's knob turns over the part's own range.
+    // The face extends the part's range just enough to keep its current resonance.
     await kit(page, k => k.leavePart(Infinity));
     assert.equal(await page.evaluate(u => (window as any).__kit.putFace(u).ok, use), true);
     const knob = await page.evaluate(u => {
@@ -197,9 +203,10 @@ describe('faces', () => {
           Object.values<any>(d.edges).some(
             e => e.from.node === n.id && e.to.node === u && e.to.port === 'resonance',
           ),
-      ).config;
+      );
     }, use);
-    assert.deepEqual({ min: knob.min, max: knob.max }, { min: 1, max: 4 });
+    assert.deepEqual({ min: knob.config.min, max: knob.config.max }, { min: 0.707, max: 4 });
+    assert.equal(knob.values.value, 0.707);
     // ↺: back to the knob's own range.
     await page.evaluate(u => {
       const k = (window as any).__kit;
