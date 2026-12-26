@@ -308,6 +308,74 @@ it('draws the same text effects on a control label and its value', async () => {
   await page.close();
 });
 
+for (const field of ['Border', 'Fill colour', 'Colour', 'Accent']) {
+  it(`keeps ${field} edits separate when clicking another item closes the picker`, async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await edit(page);
+    await page.evaluate(field => {
+      const k = (window as any).__kit;
+      const pair = ['left', 'right'].map((id, i) => {
+        const rect = { x: 20 + i * 120, y: 20, w: 90, h: 90 };
+        if (field === 'Accent')
+          return { op: 'addNode', node: { id, type: 'ui.knob', panel: rect } };
+        const item =
+          field === 'Colour'
+            ? { kind: 'text', text: id }
+            : {
+                kind: 'shape',
+                shape: 'rect',
+                style: { fill: [{ kind: 'color', color: 'accent' }] },
+              };
+        return { op: 'addElement', element: { id, rect, ...item } };
+      });
+      const result = k.commit(pair);
+      if (!result.ok) throw result.error;
+    }, field);
+    const colours = () =>
+      page.evaluate(field => {
+        const k = (window as any).__kit;
+        const { nodes, ui } = k.doc.value;
+        const read = (id: string) => {
+          if (field === 'Accent') return nodes[id].style?.tokens?.accent;
+          const el = ui.elements[id];
+          if (field === 'Colour') return el.textStyle?.color;
+          return field === 'Border' ? el.style.stroke?.color : el.style.fill[0].color;
+        };
+        return { left: read('left'), right: read('right'), steps: k.history.size };
+      }, field);
+    const original = await colours();
+    const swatch = page
+      .getByTestId('plugin-inspector')
+      .getByLabel(field, { exact: true })
+      .and(page.locator('input[type=color]'));
+    const pick = (value: string) =>
+      swatch.evaluate((input: HTMLInputElement, colour) => {
+        input.value = colour;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }, value);
+    await page.click('[data-shield=left]');
+    // Chromium queues change on the original input when a press closes the picker.
+    const picker = await swatch.elementHandle();
+    await pick('#123456');
+    await pick('#234567');
+    await page.click('[data-shield=right]');
+    await picker.dispatchEvent('change');
+    const first = { ...original, left: '#234567', steps: original.steps + 1 };
+    assert.deepEqual(await colours(), first);
+
+    await pick('#345678');
+    await swatch.dispatchEvent('change');
+    assert.deepEqual(await colours(), { ...first, right: '#345678', steps: first.steps + 1 });
+    await page.keyboard.press('Control+KeyZ');
+    assert.deepEqual(await colours(), first);
+    await page.keyboard.press('Control+KeyZ');
+    assert.deepEqual(await colours(), original);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+}
+
 async function narrowInspector() {
   const { page, errors } = await openKit(h, {
     clearStorage: false,

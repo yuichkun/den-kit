@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // A colour: a look token (accent, fg…), #hex, rgb()/hsl() or a CSS name. The
 // swatch opens the system picker; the text takes anything valid; × goes back to
-// the default. Changes go out as you pick (`live`) and when done.
+// the default. Each picker input saves the colour. Its closing change event
+// can arrive after the swatch already shows another selection.
 import { computed, ref, useId, watch } from 'vue';
 import { COLOR_TOKENS, TOKEN_DOC, colorCycle, isColor, type ColorToken } from '../../work/ui.ts';
 import { composing } from '../keys.ts';
@@ -60,7 +61,6 @@ function commitText() {
       :value="swatch"
       :title="value ?? placeholder ?? ''"
       @input="emit('update', ($event.target as HTMLInputElement).value, false)"
-      @change="emit('update', ($event.target as HTMLInputElement).value, true)"
     />
     <input
       v-model="text"

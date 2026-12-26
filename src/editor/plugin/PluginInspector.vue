@@ -180,7 +180,7 @@ const grouped = computed(
     ),
 );
 
-// One gesture per field while it is being dragged or typed in, so a colour drag is one undo step.
+// A colour drag is one undo step, separate from the same field on another item.
 let gesture = { key: '', id: '', at: 0 };
 function commit(intents: Intent[], label: string, key?: string) {
   let g: string | undefined;
@@ -189,7 +189,7 @@ function commit(intents: Intent[], label: string, key?: string) {
     if (gesture.key !== key || now - gesture.at > 1500)
       gesture = { key, id: `insp-${key}-${Date.now()}`, at: now };
     gesture.at = now;
-    g = gesture.id;
+    g = `${gesture.id}:${one.value ?? ''}`;
   }
   const r = session.commit(intents, { label, gesture: g });
   if (!r.ok) session.toast('warn', r.error.message);
