@@ -43,6 +43,19 @@ it.each(['den.oscillator', 'den.lfo'])('follows %s through math and a History lo
     expect(kind({ node, port: 'out' })).toBe(type === 'den.lfo' ? 'control' : 'audio');
 });
 
+it.each(['den.oscillator', 'den.lfo'])('follows %s through a gate used as a signal', type => {
+  const doc = patch(
+    add('src', type),
+    add('compare', 'kit.compare'),
+    add('wave', 'kit.scale'),
+    wire('src', 'compare', 'a'),
+    wire('compare', 'wave', 'in'),
+  );
+  const kind = signalKinds(doc, catalog);
+  expect(kind({ node: 'compare', port: 'out' })).toBe('gate');
+  expect(kind({ node: 'wave', port: 'out' })).toBe(type === 'den.lfo' ? 'control' : 'audio');
+});
+
 it('does not expand an unused third outlet once both sound outputs are found', () => {
   const rest = MAX_EXPANDED - 3 - MAX_COUNT;
   const doc = patch(

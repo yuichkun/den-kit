@@ -13,12 +13,13 @@ const signalInput = new Map([
 
 /** Some modules, such as Multiply, can carry either a sound or a number. */
 export function signalKinds(doc: PatchDocument, catalog: Catalog) {
-  function output(ref: PortRef): SignalKind | 'inputs' {
+  function output(ref: PortRef, trace = false): SignalKind | 'inputs' {
     const n = doc.nodes[ref.node];
     if (!n) return 'audio';
     const port = catalog.output(n, ref.port);
-    if (port?.type === 'gate') return 'gate';
     const category = catalog.find(n.type)?.category;
+    // A gate is never a sound output, but converting a comparison back to a signal can make a pulse wave.
+    if (port?.type === 'gate') return trace && category === 'math' ? 'inputs' : 'gate';
     if (signalInput.has(n.type)) return 'inputs';
     if (
       n.type === 'kit.voiceIn' ||
@@ -44,7 +45,7 @@ export function signalKinds(doc: PatchDocument, catalog: Catalog) {
     const target = doc.nodes[to.node]?.type;
     const input = target && signalInput.get(target);
     if (input && to.port !== input) continue;
-    const kind = output(from);
+    const kind = output(from, true);
     if (kind === 'audio') pending.push(to.node);
     if (kind === 'inputs') {
       const nodes = next.get(from.node) ?? [];

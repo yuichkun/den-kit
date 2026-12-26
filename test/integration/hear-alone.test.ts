@@ -173,6 +173,35 @@ describe('sound outputs when hearing a part alone', () => {
     expect(Math.sqrt(held.reduce((sum, v) => sum + v * v, 0) / held.length)).toBeGreaterThan(0.05);
   });
 
+  it('hears a bipolar pulse made from a gate, but never the gate itself', async () => {
+    const pulse = (node: string) =>
+      part(
+        'bass',
+        [node],
+        { op: 'addNode', node: { id: 'compare', type: 'kit.compare' } },
+        {
+          op: 'addNode',
+          node: { id: 'wave', type: 'kit.scale', values: { scale: 2, offset: -1 } },
+        },
+        { op: 'connect', from: { node: 'osc1', port: 'out' }, to: { node: 'compare', port: 'a' } },
+        { op: 'connect', from: { node: 'compare', port: 'out' }, to: { node: 'wave', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'wave', port: 'out' },
+          to: { node: 'filter1', port: 'input' },
+          replace: true,
+        },
+      );
+    const gate = generate(pulse('compare'), catalog, { solo: ['tone1'] });
+    expect(gate.issues.some(i => i.code === 'solo-silent')).toBe(true);
+    const [left, right] = await play(pulse('wave'), true);
+    const held = left!.subarray(rate * 0.1, rate * 0.2);
+    expect(held.includes(1)).toBe(true);
+    expect(held.includes(-1)).toBe(true);
+    expect(held.every(v => Math.abs(v) === 1)).toBe(true);
+    expect(left!.every((v, i) => v === right![i])).toBe(true);
+  });
+
   it('hears an oscillator through Sample & Hold but not a sampled LFO', async () => {
     const held = (source: string) =>
       part(
