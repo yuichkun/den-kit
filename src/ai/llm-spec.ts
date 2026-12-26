@@ -424,7 +424,7 @@ export const KIT_TOOLS: ToolSpec[] = [
   {
     name: 'kit_feedback_draft',
     description:
-      'Read or write the draft of the feedback the person can send to the den-kit team: a problem they met or something they wish for. Use it when they want to tell the team. Without "text": the draft as it is. With "text": replace it, in plain text. The person reads it in the feedback form, chooses what to attach and sends it themselves.',
+      'Read or write feedback for the den-kit team when the person wants to report a problem or make a wish. Call without "text" first and wait for the draft. Keep what the person wrote unless they ask you to replace it. Pass the whole draft as plain "text". If the draft changes, read it again. The person reads it in the form, chooses what to attach and sends it themselves.',
     inputSchema: {
       type: 'object',
       properties: { text: { type: 'string' } },

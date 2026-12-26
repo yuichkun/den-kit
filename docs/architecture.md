@@ -307,8 +307,8 @@ A person sends feedback to the people who make den-kit from a form in `editor`
 goes with it.
 
 - [feedback.ts](../src/editor/feedback.ts) holds the draft, what goes with it and where the
-  form is. The form and the AI's tool `kit_feedback_draft` read and write the same draft, and
-  only the form sends it.
+  form is. The AI's tool `kit_feedback_draft` can start an empty draft or revise the text
+  that agent last read or wrote in this request. Only the form sends it.
 - [feedback-send.ts](../src/editor/feedback-send.ts) sends it through the host's Account:
   each file under an upload the service names, then the text and the diagnostics. The work
   goes as a work file ([The work](#the-work)) written without the assets the person left out.

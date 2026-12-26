@@ -595,6 +595,60 @@ describe('LlmWorkspace', () => {
     expect(without.ws.steps).toEqual([]);
   });
 
+  it('leaves unread feedback and later typing in place until the agent reads the current draft', async () => {
+    let draft = 'A note sticks.';
+    const { ws } = workspace({
+      feedback: {
+        read: () => draft,
+        write: text => {
+          draft = text;
+        },
+      },
+    });
+    const read = () => ws.call('kit_feedback_draft', {});
+    const write = (text: string) => ws.call('kit_feedback_draft', { text });
+    expect(await write('A new report.')).toMatchObject({
+      success: false,
+      text: expect.stringMatching(/without "text"/),
+    });
+    expect(draft).toBe('A note sticks.');
+    expect(ws.steps).toEqual([]);
+
+    await read();
+    draft += ' Only with the pedal.';
+    expect((await write('The key sticks.')).success).toBe(false);
+    expect((await write('The key sticks.')).success).toBe(false);
+    expect(draft).toBe('A note sticks. Only with the pedal.');
+    expect(ws.steps).toEqual(['read the feedback draft']);
+    expect((await read()).text).toContain(draft);
+    expect((await write('A note sticks with the pedal down.')).success).toBe(true);
+    expect(draft).toBe('A note sticks with the pedal down.');
+
+    draft = '';
+    expect((await write('Another revision.')).success).toBe(false);
+    expect(draft).toBe('');
+  });
+
+  it('lets only the agent that started a draft revise what the form kept without reading it again', async () => {
+    let draft: string | null = null;
+    const feedback = {
+      read: () => draft,
+      write: (text: string) => {
+        draft = text.slice(0, 5);
+      },
+    };
+    const { ws } = workspace({ feedback });
+    const tool = 'kit_feedback_draft';
+    expect((await ws.call(tool, { text: 'Early' })).success).toBe(false);
+    expect(draft).toBeNull();
+    draft = '';
+    expect((await ws.call(tool, { text: 'Hello there' })).success).toBe(true);
+    expect(draft).toBe('Hello');
+    expect((await workspace({ feedback }).ws.call(tool, { text: 'Other' })).success).toBe(false);
+    expect((await ws.call(tool, { text: 'Hi' })).success).toBe(true);
+    expect(draft).toBe('Hi');
+  });
+
   it('kit_finish keeps the summary; unknown tools and thrown errors become failures', async () => {
     const { ws } = workspace({
       render: async () => {

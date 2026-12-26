@@ -19,6 +19,7 @@ import {
   type Decoded,
 } from '../sound/assets.ts';
 import { TARGET_LABELS } from './seeing.ts';
+import type { AiSession } from './session.ts';
 import { describePatch } from './describe.ts';
 import { formatIssue, type Issue } from '../work/issues.ts';
 import { applyIntents, droppedCables, isStructural, OpError, type Intent } from '../work/ops.ts';
@@ -124,8 +125,7 @@ export interface WorkspaceDeps {
   seen?(view?: 'plugin' | 'patch' | 'window'): Promise<SeenResult>;
   /** A file from a public URL, kept as an asset would be but not yet in the work (absent: den-kit cannot fetch here). */
   importFile?(url: string, name?: string): Promise<{ asset: AssetMeta; url: string }>;
-  /** The draft of the feedback the person can send to the people who make den-kit (absent: den-kit takes none here). */
-  feedback?: { read(): string; write(text: string): void } | null;
+  feedback?: AiSession['feedback'];
 }
 export interface SeenResult {
   /** What the person is looking at, in words. */
@@ -221,6 +221,8 @@ export class LlmWorkspace {
   private readonly filesSeen = new Map<string, number>();
   /** The lines of each project file shown so far (kit_read_file, in parts), while the file stays as it was then. */
   private readonly fileLines = new Map<string, { text: string; shown: Set<number> }>();
+  /** The draft this agent last read or wrote. It can start an empty one without a read. */
+  private feedbackSeen: string | null = '';
 
   constructor(deps: WorkspaceDeps, lead?: LlmWorkspace) {
     this.lead = lead;
@@ -233,15 +235,27 @@ export class LlmWorkspace {
     const draft = this.deps.feedback;
     if (!draft)
       return { success: false, text: 'den-kit has no feedback form here, so there is no draft.' };
+    const now = draft.read();
+    if (now === null)
+      return {
+        success: false,
+        text: 'The feedback draft is unavailable. Read it again once it has loaded or finished sending.',
+      };
     if (text === undefined) {
       this.steps.push('read the feedback draft');
-      const now = draft.read();
+      this.feedbackSeen = now;
       return { success: true, text: now ? `The draft:\n${now}` : 'The draft is empty.' };
     }
     if (typeof text !== 'string' || !text.trim())
       return { success: false, text: '"text" is the whole draft, in plain text.' };
-    this.steps.push(draft.read() ? 'rewrote the feedback draft' : 'wrote the feedback draft');
+    if (now !== this.feedbackSeen)
+      return {
+        success: false,
+        text: 'The feedback draft has text you have not read or has changed. Call kit_feedback_draft without "text" and keep what the person wrote.',
+      };
     draft.write(text);
+    this.feedbackSeen = draft.read();
+    this.steps.push(now ? 'rewrote the feedback draft' : 'wrote the feedback draft');
     return {
       success: true,
       text: 'The draft is in the feedback form, which is open. The person reads it there, chooses what to attach and sends it.',
