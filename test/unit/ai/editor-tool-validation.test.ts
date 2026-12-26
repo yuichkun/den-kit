@@ -257,6 +257,43 @@ it('places a custom screen and edits its code, bindings, artwork and styling wit
   });
 });
 
+it('publishes a knob without a cable in the same batch that adds and sets its module', async () => {
+  const target = { node: 'filter1', port: 'resonance' };
+  const doc = await editor().edit(
+    { op: 'addNode', node: { id: 'filter1', type: 'den.filter' } },
+    { op: 'setValue', ...target, value: 2 },
+    { op: 'addControl', for: target, label: 'Resonance', publish: true },
+  );
+  expect(doc.nodes.filter1.values.resonance).toBe(2);
+  expect(doc.nodes.knob1).toMatchObject({ type: 'ui.knob', binding: target });
+  expect(Object.values(doc.edges)).toEqual([]);
+});
+
+it('wires the knob to the input with one cable when publish is false', async () => {
+  const target = { node: 'filter1', port: 'resonance' };
+  const doc = await editor().edit(
+    { op: 'addNode', node: { id: 'filter1', type: 'den.filter' } },
+    { op: 'addControl', for: target, publish: false },
+  );
+  expect(doc.nodes.knob1.binding).toBeUndefined();
+  expect(Object.values(doc.edges)).toMatchObject([
+    { from: { node: 'knob1', port: 'out' }, to: target },
+  ]);
+});
+
+it('refuses unknown fields even on a published control', () => {
+  const target = { node: 'filter1', port: 'resonance' };
+  const ops = [
+    { op: 'addNode', node: { id: 'filter1', type: 'den.filter' } },
+    { op: 'addControl', for: target, publish: true, fromInspector: true },
+  ];
+  expect(editRefusal({ ops })).toMatchObject({
+    index: 2,
+    count: 2,
+    rule: 'addControl.extra_field',
+  });
+});
+
 it('refuses malformed nodes without discarding real control, stacking or DSP fields', () => {
   const cases = [
     [{ type: 'den.delayFx', config: false }, 'config.expected_object'],

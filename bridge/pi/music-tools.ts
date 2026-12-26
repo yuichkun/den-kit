@@ -107,7 +107,7 @@ const checks: Record<string, (op: Record<string, unknown>) => Problem | undefine
     port(op.for)
       ? checkFields(
           op,
-          ['op', 'for', 'id', 'type', 'label', 'panel', 'style'],
+          ['op', 'for', 'publish', 'id', 'type', 'label', 'panel', 'style'],
           'addControl.extra_field',
         )
       : { rule: 'addControl.for.expected_port' },
