@@ -22,17 +22,30 @@ export function validOrigin(value: string) {
   }
 }
 
-export function workHeaders(origins: readonly string[], pageOrigin: string, workers: string) {
-  const allowed = new Set<string>();
+export function workHeaders(
+  origins: readonly string[],
+  pageOrigin: string,
+  workers: string,
+  proxiedWebRTC = false,
+) {
+  const hosts = new Set<string>();
   for (const candidate of origins) {
     const origin = validOrigin(candidate);
-    if (origin) {
-      const { host } = new URL(origin);
-      allowed.add('https://' + host);
-      allowed.add('wss://' + host);
-    }
+    if (origin) hosts.add(new URL(origin).host);
   }
-  return sandboxHeaders([pageOrigin], { connections: [...allowed], report: REPORT_PATH, workers });
+  return sandboxHeaders([pageOrigin], {
+    hosts: [...hosts],
+    proxiedWebRTC,
+    report: REPORT_PATH,
+    workers,
+  });
+}
+
+function connectionAllowlist(hosts: readonly string[], proxiedWebRTC: boolean) {
+  if (!hosts.length) return '(response-origin)';
+  // WebSockets match HTTPS patterns. CSP still checks each redirect target.
+  const patterns = hosts.map(host => `"https://${host}/*"`).join(' ');
+  return `(response-origin ${patterns});redirects=allow` + (proxiedWebRTC ? ';webrtc=allow' : '');
 }
 
 export const isolationHeaders = {
@@ -49,19 +62,23 @@ export const isolationHeaders = {
 export function sandboxHeaders(
   ancestors: string[],
   options: {
-    connections?: string[];
+    hosts?: string[];
+    proxiedWebRTC?: boolean;
     workers?: string;
     report?: string;
     player?: { scripts: string; parts: string };
   } = {},
 ) {
-  const { player } = options;
-  return {
+  const { player, hosts = [], proxiedWebRTC = false } = options;
+  const headers: Record<string, string> = {
     'content-security-policy': [
       "default-src 'self'",
       `script-src ${player ? player.scripts + ' blob:' : "'self'"} 'wasm-unsafe-eval'`,
       'worker-src ' + (player?.scripts ?? options.workers ?? "'self' blob:"),
-      ["connect-src 'self' blob:", ...(options.connections ?? [])].join(' '),
+      [
+        "connect-src 'self' blob:",
+        ...hosts.flatMap(host => ['https://' + host, 'wss://' + host]),
+      ].join(' '),
       "img-src 'self' data: blob:",
       "media-src 'self' data: blob:",
       player ? "font-src 'self' data: blob:" : "font-src 'self' data:",
@@ -75,6 +92,8 @@ export function sandboxHeaders(
     ].join('; '),
     ...isolationHeaders,
   };
+  if (!player) headers['connection-allowlist'] = connectionAllowlist(hosts, proxiedWebRTC);
+  return headers;
 }
 
 export function forbiddenDestination(req: Request) {

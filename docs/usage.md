@@ -127,9 +127,12 @@ includes.
 Open [make.den-kit.app](https://make.den-kit.app) or the [local editor](development.md) in a
 recent Chromium browser. Both can preview [code parts](#custom-code-parts).
 
-**Open works from sources you trust.** In the browser, a code part can use WebRTC
-to contact a site even if you have allowed no network connections for the work.
-The desktop app restricts these connections.
+**Open works from sources you trust.** In the browser editor and on shared links,
+browsers that support [Connection-Allowlist](https://developer.chrome.com/blog/connection-allowlist-announcement)
+(including Chrome 152 and later) block WebRTC in code parts and limit which sites
+they can preconnect to. In other browsers, a code part can use either to contact a
+site you have not allowed.
+The desktop app also restricts connections through a proxy.
 
 Work is saved in this browser profile. Export a work from the Patch menu to move
 it to another device.

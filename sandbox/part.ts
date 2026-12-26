@@ -10,11 +10,9 @@ import {
 } from './policy.ts';
 import { WORKER_PATH } from './paths.ts';
 
-export interface PartFile {
+export interface PartFile extends Pick<Policy, 'page' | 'origins' | 'proxiedWebRTC'> {
   bytes: Uint8Array;
   type: string;
-  page: string;
-  origins: string[];
   workers: string;
 }
 
@@ -39,9 +37,13 @@ export interface Policy {
   page: string;
   origins: string[];
   paths: string[];
+  proxiedWebRTC?: boolean;
 }
-export async function workLabel(nonce: string, { page, origins, paths }: Policy) {
-  const input = new TextEncoder().encode(JSON.stringify([nonce, page, origins, paths]));
+export async function workLabel(nonce: string, { page, origins, paths, proxiedWebRTC }: Policy) {
+  // An open editor can load a newer worker. Keep the four-field label for unproxied works.
+  const fields = [nonce, page, origins, paths];
+  if (proxiedWebRTC === true) fields.push('proxiedWebRTC');
+  const input = new TextEncoder().encode(JSON.stringify(fields));
   const digest = await crypto.subtle.digest('SHA-256', input);
   return Array.from(new Uint8Array(digest, 0, 16), n => n.toString(16).padStart(2, '0')).join('');
 }
@@ -63,7 +65,7 @@ export async function verifyFile(
   if (new URL(origin).hostname.split('.')[0] !== label) return null;
   const { page, origins, paths } = policy;
   const workers = ['blob:', ...paths.map(path => origin + path)].join(' ');
-  return { page, origins, workers, bytes, type };
+  return { page, origins, proxiedWebRTC: policy.proxiedWebRTC === true, workers, bytes, type };
 }
 
 const empty = (status: number) => new Response(null, { status });
@@ -110,7 +112,7 @@ export async function answerPart(req: Request, read: ReadPart, refused: (report:
   if (frame && from !== file.page) return empty(403);
   return new Response(req.method === 'HEAD' ? null : (file.bytes as BodyInit), {
     headers: {
-      ...workHeaders(file.origins, file.page, file.workers),
+      ...workHeaders(file.origins, file.page, file.workers, file.proxiedWebRTC),
       'allow-csp-from': file.page,
       'content-type': file.type,
       'content-length': String(file.bytes.byteLength),

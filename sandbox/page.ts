@@ -98,6 +98,7 @@ async function hold(label: string) {
 export function workSandbox(
   originFor: (label: string) => string,
   storage: ReadStorage,
+  /** A host supplying this callback enforces the work's WebRTC grants through its proxy. */
   permissions?: (origin: string, allowed: Allowed | null) => Promise<void>,
 ): Sandbox & { dispose(): Promise<void> } {
   const works = new Map<string, ReturnType<typeof openWork>>();
@@ -193,6 +194,7 @@ export function workSandbox(
         page: location.origin,
         origins: [...settings.origins],
         paths: workerPaths(settings.build),
+        proxiedWebRTC: permissions !== undefined,
       };
       if (works.get(work)?.key !== JSON.stringify(policy)) close(work);
       const state = works.get(work) ?? openWork(work, settings, policy);
