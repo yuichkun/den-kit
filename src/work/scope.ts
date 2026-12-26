@@ -6,7 +6,7 @@
 // History node is a back edge (its output is last sample's input).
 import type { Catalog } from './catalog.ts';
 import type { Issue } from './issues.ts';
-import type { NodeId, PatchDocument, PatchEdge } from './schema.ts';
+import type { NodeId, PartDef, PatchDocument, PatchEdge, PortId, PortRef } from './schema.ts';
 
 export type Scope = 'global' | 'voice';
 
@@ -22,30 +22,57 @@ export interface Analysis {
 const isBackEdge = (doc: PatchDocument, edge: PatchEdge) =>
   doc.nodes[edge.to.node]?.type === 'kit.history';
 
-/** Would adding from→to close a loop that does not pass through a History node? */
-export function createsCycle(doc: PatchDocument, from: NodeId, to: NodeId): boolean {
-  if (doc.nodes[to]?.type === 'kit.history') return false;
-  if (from === to) return true;
-  // Is `from` reachable from `to` over forward (non-History) edges?
-  const next = new Map<NodeId, NodeId[]>();
-  for (const edge of Object.values(doc.edges)) {
-    if (isBackEdge(doc, edge)) continue;
-    (next.get(edge.from.node) ?? next.set(edge.from.node, []).get(edge.from.node)!).push(
-      edge.to.node,
-    );
+/** Check candidate cables against one patch without expanding copies of its parts. */
+export function cycleCheck(doc: PatchDocument) {
+  const next = new Map<NodeId, PatchEdge[]>();
+  function addEdge(edge: PatchEdge) {
+    const id = edge.from.node;
+    (next.get(id) ?? next.set(id, []).get(id)!).push(edge);
   }
-  const seen = new Set<NodeId>([to]);
-  const stack = [to];
-  while (stack.length) {
-    const current = stack.pop()!;
-    if (current === from) return true;
-    for (const n of next.get(current) ?? [])
-      if (!seen.has(n)) {
-        seen.add(n);
-        stack.push(n);
-      }
+  for (const edge of Object.values(doc.edges)) addEdge(edge);
+
+  // Every use of a definition has the same paths from a given input or parameter.
+  const routes = new Map<string, Set<PortId>>();
+  function outputs(part: PartDef, port: PortId): Set<PortId> {
+    const key = `${part.id}.${port}`;
+    const cached = routes.get(key);
+    if (cached) return cached;
+    const reached = new Set<PortId>();
+    routes.set(key, reached); // Also stops recursion in a malformed part.
+    const input = part.inputs.find(p => p.id === port);
+    const start = input ? { node: input.node, port: 'out' } : part.params.find(p => p.id === port);
+    if (start) {
+      const { seen } = walk(start);
+      for (const p of part.outputs) if (seen.has(p.node)) reached.add(p.id);
+    }
+    return reached;
   }
-  return false;
+
+  // Ordinary nodes pass every input to all outputs. Track a part's entries separately:
+  // the same use can occur several times on a forward path, through different ports.
+  function walk(start: PortRef, goal?: PortRef) {
+    const seen = new Set<string>();
+    const stack = [start];
+    while (stack.length) {
+      const { node, port } = stack.pop()!;
+      const n = doc.nodes[node];
+      if (!n || n.type === 'kit.history') continue;
+      const part = n.type === 'kit.part' && n.part ? doc.parts[n.part] : undefined;
+      const key = part ? `${node}.${port}` : node;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const ports = part && outputs(part, port);
+      if (node === goal?.node && (!ports || ports.has(goal.port))) return { seen, found: true };
+      for (const e of next.get(node) ?? []) if (!ports || ports.has(e.from.port)) stack.push(e.to);
+    }
+    return { seen, found: false };
+  }
+
+  function createsCycle(from: PortRef, to: PortRef): boolean {
+    if (from.node === to.node) return doc.nodes[to.node]?.type !== 'kit.history';
+    return walk(to, from).found;
+  }
+  return { createsCycle, addEdge };
 }
 
 /** Find one forward cycle (ignoring History back edges), as a node path. */

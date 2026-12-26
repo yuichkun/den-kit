@@ -13,7 +13,7 @@ import {
   type ConfigDef,
 } from './catalog.ts';
 import { checkBindings, controlFamily, controlTarget, type ControlType } from './bindings.ts';
-import { createsCycle } from './scope.ts';
+import { cycleCheck } from './scope.ts';
 import { OpError, fail } from './op-error.ts';
 import { CODEBOX_TEMPLATE } from './codebox-template.ts';
 import { renameCssAsset } from './css.ts';
@@ -419,6 +419,7 @@ class Draft {
   readonly ops: ResolvedOp[] = [];
   // Successive removals leave references to the other files unchanged.
   removalUses?: Map<string, string[]>;
+  cycles?: ReturnType<typeof cycleCheck>;
   readonly catalog: Catalog;
   constructor(base: PatchDocument, catalog: Catalog) {
     this.catalog = catalog;
@@ -438,6 +439,10 @@ class Draft {
   }
   apply(op: ResolvedOp) {
     if (op.op !== 'setFile' || op.to !== undefined) this.removalUses = undefined;
+    // Paste connects one cable at a time. Only additions outside parts leave all internal paths intact.
+    if (op.op === 'addEdge' && !this.doc.nodes[op.edge.from.node]?.inside)
+      this.cycles?.addEdge(op.edge);
+    else this.cycles = undefined;
     applyResolved(this.doc, op);
     this.ops.push(op);
     // A face belongs to one use. Release it on removal (including unpack),
@@ -921,7 +926,8 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]): void {
           );
         for (const edge of existing) draft.apply({ op: 'removeEdge', edge });
       }
-      if (createsCycle(draft.doc, from.node, to.node))
+      draft.cycles ??= cycleCheck(draft.doc);
+      if (draft.cycles.createsCycle(from, to))
         fail(
           'cycle',
           `Connecting ${from.node} → ${to.node} would create a feedback loop. To make that connection, route it through a History node.`,

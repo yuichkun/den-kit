@@ -425,6 +425,39 @@ describe('the Sound view', () => {
     await page.close();
   });
 
+  it('reconnects a filter between independent paths in a part and refuses a real loop', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => {
+      const r = k.commit([
+        { op: 'makePart', ids: ['osc1', 'vca1'], name: 'Pair' },
+        { op: 'disconnectInput', to: { node: 'pair1', port: 'a' } },
+      ]);
+      if (!r.ok) throw r.error;
+    });
+    await frames(page);
+    const before = await edgeCount(page);
+    await dragBetween(
+      page,
+      await handle(page, 'filter1', 'out', 'source'),
+      await handle(page, 'pair1', 'a', 'target'),
+    );
+    assert.equal(await edgeCount(page), before + 1);
+    const connected = await snapshot(page);
+    // The second output carries the VCA signal, which already comes from this filter.
+    await dragBetween(
+      page,
+      await handle(page, 'pair1', 'out2', 'source'),
+      await handle(page, 'filter1', 'input', 'target'),
+    );
+    assert.equal(await snapshot(page), connected);
+    await kit(page, k => k.select(['pair1', 'filter1']));
+    await page.keyboard.press('Control+KeyD');
+    await frames(page);
+    assert.equal(await edgeCount(page), before + 3);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('a cable lands only between an output and an input: output on output or input on input connects nothing', async () => {
     const { page } = await fresh();
     await kit(page, k =>
