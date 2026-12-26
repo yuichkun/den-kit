@@ -7,6 +7,7 @@ import { freeSpotNear } from './layout.ts';
 import { fail } from './op-error.ts';
 import type { ResolvedOp } from './ops.ts';
 import { checkFace } from './face.ts';
+import { isContent } from './files.ts';
 import { assetFile, assetsOf, checkAsset } from './ui.ts';
 import { usesOfAsset } from './asset-uses.ts';
 import { checkBundle, extractBundle, type PartBundle } from './library.ts';
@@ -1088,7 +1089,7 @@ function addBundle(
 }
 
 /**
- * The assets a bundle uses come into the work's files; one already there is the same file. An update
+ * Keep the work's file and its credits when a bundle uses the same contents at that path. An update
  * puts other contents in place of a file the part's earlier version used (`earlier`) when nothing else
  * in the work uses it.
  */
@@ -1100,7 +1101,7 @@ function addAssets(
   for (const asset of Object.values(bundle.assets ?? {}).sort(byId)) {
     const file = assetFile(checkAsset(asset));
     const here = draft.doc.files[asset.id];
-    if (here && JSON.stringify(here) === JSON.stringify(file)) continue;
+    if (isContent(here) && here.hash === file.hash && here.url === file.url) continue;
     if (here) {
       const others = update?.earlier.has(asset.id)
         ? usesOfAsset(draft.doc, asset.id, update.part)

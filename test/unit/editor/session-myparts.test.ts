@@ -112,6 +112,37 @@ async function otherPartFile() {
 const mine = (session: KitSession) => Object.keys(session.myParts.value.parts)[0]!;
 
 describe('My parts in the session', () => {
+  it('reuses a shared sound when updating and placing a saved part after reopening', async () => {
+    const storage = memoryStorage();
+    const session = makeSession(storage);
+    const sound = new File(['RIFF\0\0\0\0WAVE'], 'bell.wav', { type: 'audio/wav' });
+    const ids = await session.addSamplers([sound], { x: 0, y: 0 });
+    const path = 'assets/bell.wav';
+    const made = session.commit([
+      { op: 'makePart', ids, name: 'Bell' },
+      { op: 'addNode', node: { id: 'other', type: 'den.samplePlayer', config: { sound: path } } },
+    ]);
+    if (!made.ok) throw made.error;
+    expect((await session.saveToMyParts('bell')).ok).toBe(true);
+    const first = session.doc.value;
+    expect(session.commit([{ op: 'setConfig', node: ids[0]!, key: 'loop', value: true }]).ok).toBe(
+      true,
+    );
+    expect((await session.saveToMyParts('bell')).ok).toBe(true);
+    session.replace(first, 'First version', false);
+    session.saveNow();
+
+    const reopened = makeSession(storage);
+    expect(reopened.restore()).toBe(true);
+    expect(reopened.updateFromMyParts('bell')).toMatchObject({ ok: true });
+    expect(reopened.doc.value.parts.bell!.from?.version).toBe(2);
+    expect(reopened.doc.value.files).toEqual(first.files);
+    expect(reopened.commit([{ op: 'removeNode', id: 'bell1' }]).ok).toBe(true);
+    expect(reopened.placeMyPart(mine(reopened))).toMatchObject({ ok: true });
+    expect(reopened.doc.value.nodes[ids[0]!]!.config).toMatchObject({ sound: path, loop: true });
+    expect(reopened.doc.value.files).toEqual(first.files);
+  });
+
   it('saved in one patch, placed in another (and another tab sees it); placing the same version again adds a use', async () => {
     const { session, storage } = withTone();
     const saved = await session.saveToMyParts('tone');

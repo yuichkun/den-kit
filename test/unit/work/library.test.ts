@@ -143,6 +143,18 @@ describe('a bundle: a part and what it needs', () => {
     expect(placed.files['assets/table.bin']).toBeTruthy();
   });
 
+  it('refuses a different shipped file even when both records name the same hash', () => {
+    const bundle = extractBundle(kitWork(), 'kit');
+    const sound = bundle.assets!['assets/kick.wav']!;
+    const destination = apply(blank(), {
+      op: 'addAsset',
+      asset: { ...sound, url: '/sounds/other.wav' },
+    }).doc;
+    expect(failure(() => apply(destination, { op: 'importPart', bundle })).code).toBe(
+      'duplicate-id',
+    );
+  });
+
   it('follows renamed files in nested parts through undo, save and placement in another work', () => {
     const doc = apply(kitWork(), { op: 'makePart', ids: ['box1', 'sampler1'], name: 'Beats' }).doc;
     const renamed = apply(
