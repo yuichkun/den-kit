@@ -38,7 +38,15 @@ export type OfAccount =
       updatedAt: number | null;
       /** The service had no answer and this device supplied its own. */
       fromDevice?: true;
-    } & ({ is: 'read' } | { is: 'unsent'; attempt?: { id: string; answer: Answer } }));
+    } & (
+      | { is: 'read' }
+      | {
+          is: 'unsent';
+          /** Switches the person turned off, even if another device has already done so. */
+          turnedOff?: DataKind[];
+          attempt?: { id: string; answer: Answer; superseded?: true };
+        }
+    ));
 
 /** The install whose records a device sends. */
 export interface Install {
@@ -62,6 +70,8 @@ export interface Kept {
   device: Answer | null;
   /** While the person is signed in, as last seen: their account's answer. Null while they are signed out. */
   account: OfAccount | null;
+  /** The service's opaque comparison value for this account on this device. */
+  accountScope?: string;
   /** The install usage data is sent as. Set while the answer in force allows usage data, and only then. */
   install: Install | null;
   /** Every install ID this device has sent records as and has not asked to have deleted. */
@@ -129,7 +139,17 @@ function readOfAccount(value: unknown): OfAccount | null {
   if (account.is === 'unsent' && isObject(value.attempt)) {
     const id = value.attempt.id;
     const sent = readAnswer(value.attempt.answer);
-    if (typeof id === 'string' && UUID.test(id) && sent) account.attempt = { id, answer: sent };
+    if (typeof id === 'string' && UUID.test(id) && sent)
+      account.attempt = {
+        id,
+        answer: sent,
+        ...(value.attempt.superseded === true && { superseded: true }),
+      };
+  }
+  if (account.is === 'unsent' && Array.isArray(value.turnedOff)) {
+    const kinds = value.turnedOff;
+    const turnedOff = DATA_KINDS.filter(kind => !answer[kind] && kinds.includes(kind));
+    if (turnedOff.length) account.turnedOff = turnedOff;
   }
   return account;
 }
@@ -181,8 +201,14 @@ export function readKept(text: string | null): Kept {
       off: isCount(lost.off) ? lost.off : 0,
     },
   };
+  if (
+    kept.account &&
+    typeof data.accountScope === 'string' &&
+    /^[a-f0-9]{64}$/.test(data.accountScope)
+  )
+    kept.accountScope = data.accountScope;
   // A saved account no can outlive the session, even if the device still holds an earlier yes.
-  if (kept.account?.is === 'read' && usable(kept.account.answer))
+  if (kept.account && kept.account.is !== 'unknown' && usable(kept.account.answer))
     kept.device = keepOff(kept.device, kept.account.answer);
   const usage = inForce(kept)?.answer.usage ?? false;
   return usage === !!kept.install
@@ -282,6 +308,11 @@ export function answered(kept: Kept, choice: DataChoice, env: Env, before = kept
   // A choice made against the account can only turn things off on this device, even if
   // the session ended before the save finished. Never copy an account yes to the device.
   const device = previous?.of === 'account' ? keepOff(kept.device, given) : given;
+  const turnedOff = DATA_KINDS.filter(
+    kind =>
+      !choice[kind] &&
+      (previous?.answer[kind] || (current?.is === 'unsent' && current.turnedOff?.includes(kind))),
+  );
   const next = settle(
     {
       ...kept,
@@ -290,7 +321,11 @@ export function answered(kept: Kept, choice: DataChoice, env: Env, before = kept
         is: 'unsent',
         answer: given,
         updatedAt: kept.account.is === 'unknown' ? null : kept.account.updatedAt,
-        ...(current?.is === 'unsent' && current.attempt && { attempt: current.attempt }),
+        ...(turnedOff.length && { turnedOff }),
+        ...(current?.is === 'unsent' &&
+          current.attempt && {
+            attempt: { ...current.attempt, superseded: true },
+          }),
       },
       untold: [],
       // The session may have expired while the host saved this change.
@@ -348,7 +383,9 @@ export function accountSays(
     const merged = both(pending, answer);
     if (attempt && DATA_KINDS.some(kind => !attempt.answer[kind] && pending[kind] && !merged[kind]))
       unconfirmed = true;
-    if (!sameAnswer(merged, answer)) {
+    // An explicit no advances the revision even when it matches the service. A yes
+    // queued against that older revision must not undo the person's later choice.
+    if (kept.account.turnedOff?.length || !sameAnswer(merged, answer)) {
       is = 'unsent';
       answer = merged;
     }
@@ -369,7 +406,10 @@ export function accountSays(
     return kept;
   const before = inForce(kept)?.answer;
   const device = keepOff(kept.device, answer);
-  const next = settle({ ...kept, device, account: { is, answer, updatedAt } }, 'account', env);
+  const account: OfAccount = { is, answer, updatedAt };
+  if (account.is === 'unsent' && kept.account.is === 'unsent' && kept.account.turnedOff)
+    account.turnedOff = kept.account.turnedOff;
+  const next = settle({ ...kept, device, account }, 'account', env);
   const followed: Kept = {
     ...next,
     unconfirmed,
@@ -391,12 +431,17 @@ export function attempting(kept: Kept, id: string): Kept {
 export function accountHas(kept: Kept, answer: Answer, updatedAt: number): Kept {
   if (kept.account?.is !== 'unsent') return kept;
   // An edit made while this request was on its way builds on our own write.
-  const is = sameAnswer(kept.account.answer, answer) ? 'read' : 'unsent';
+  // Even a return to the same choice needs its own revision.
+  const is =
+    !kept.account.attempt?.superseded && sameAnswer(kept.account.answer, answer)
+      ? 'read'
+      : 'unsent';
   const account: OfAccount = {
     is,
     answer: kept.account.answer,
     updatedAt,
     ...(kept.account.fromDevice && { fromDevice: true }),
+    ...(is === 'unsent' && kept.account.turnedOff && { turnedOff: kept.account.turnedOff }),
   };
   return { ...kept, account };
 }
@@ -408,7 +453,29 @@ export function accountHas(kept: Kept, answer: Answer, updatedAt: number): Kept 
 export function signedOut(kept: Kept, env: Env): Kept {
   if (!kept.account) return kept;
   const unconfirmed = kept.unconfirmed || kept.account.is === 'unsent';
-  return settle({ ...kept, account: null, untold: [], unconfirmed, install: null }, 'signout', env);
+  return settle(
+    { ...kept, account: null, accountScope: undefined, untold: [], unconfirmed, install: null },
+    'signout',
+    env,
+  );
+}
+
+/** A save outlived the session in which the choice was made. Keep any new no on
+ * this device, but never send that session's permissions to another account. */
+export function interrupted(kept: Kept, choice: DataChoice, env: Env): Kept {
+  const device = keepOff(kept.device, { ...choice, version: CONSENT_VERSION });
+  const next = { ...kept, device, unconfirmed: true };
+  const current = kept.account;
+  if (
+    device &&
+    current &&
+    current.is !== 'unknown' &&
+    current.fromDevice &&
+    !sameAnswer(current.answer, device)
+  )
+    return answered(next, both(device, current.answer), env);
+  const saved = settle(next, 'settings', env);
+  return inForce(saved)?.answer.usage ? saved : forgetSent(saved);
 }
 
 /** A run of the install begins: it says how the install began and what was lost, and neither is said again. */

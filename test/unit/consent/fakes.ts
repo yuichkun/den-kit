@@ -92,6 +92,7 @@ export function service() {
     /** The account's answer, as the service gives it. */
     consent: null as null | { usage: boolean; crashes: boolean; version: number },
     updatedAt: 1,
+    scope: 'a'.repeat(64),
     writeId: undefined as string | undefined,
     /** Record names the receiver has stopped. */
     off: [] as string[] | '*',
@@ -100,7 +101,10 @@ export function service() {
     forgotten: [] as string[],
   };
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
-    new Response(JSON.stringify(body), { status, headers });
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'X-Consent-Scope': state.scope, ...headers },
+    });
   const account: Account = {
     async state() {
       return state.signedIn
@@ -138,7 +142,10 @@ export function service() {
       if (path === '/v1/consent') {
         if (!state.signedIn) return json(401, { error: 'not_signed_in' });
         if (request.method === 'PUT') {
-          if (request.body.if_updated_at !== (state.consent ? state.updatedAt : null))
+          if (
+            request.body.if_scope !== state.scope ||
+            request.body.if_updated_at !== (state.consent ? state.updatedAt : null)
+          )
             return json(409, { error: 'consent_changed' });
           if (state.consent) state.updatedAt++;
           state.consent = request.body.consent;

@@ -30,6 +30,7 @@ import {
   answered,
   attempting,
   inForce,
+  interrupted,
   nothingKept,
   readAnswer,
   readKept,
@@ -158,6 +159,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   let shown = '';
   const loaded: Promise<void> = storage.read(CONSENT_KEY).then(text => {
     kept = readKept(text);
+    // A pending choice without its account cannot authorize a different account.
+    if (kept.account?.is === 'unsent' && !kept.accountScope) kept = signedIn(signedOut(kept, env));
     storedInstall = kept.install?.id ?? null;
     shown = JSON.stringify(visible(kept));
     parts.crashes?.(crashesOn(kept));
@@ -294,9 +297,37 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     void change(signedOut(kept, env));
   }
 
-  /** A write only applies to the answer we read. An older service rejects this form of the request. */
+  /** A session can change between any two requests, including a read and its write. */
+  function received(answer: Answer | null, updatedAt: number | null, scope?: string, id?: string) {
+    unread = false;
+    // An account read from a service without this check cannot establish
+    // ownership either. Only a first copy from the device can start unscoped.
+    const prior = kept.account;
+    const changed =
+      scope &&
+      (kept.accountScope
+        ? kept.accountScope !== scope
+        : prior && prior.is !== 'unknown' && prior.updatedAt !== null && !prior.fromDevice);
+    if (changed) session++;
+    const here = signedIn(changed ? signedOut(kept, env) : kept);
+    // A service without a comparison value cannot confirm a pending account
+    // change. Keep any new no, but do not advance its revision or send a write.
+    if (!scope && here.account?.is === 'unsent') {
+      if (answer) {
+        const safe = accountSays(here, answer, env);
+        if (safe.account && safe.account.is !== 'unknown')
+          void change({ ...safe, account: { ...here.account, answer: safe.account.answer } });
+      }
+      throw new Error('The account could not be confirmed.');
+    }
+    const next = accountSays(here, answer, env, updatedAt, id);
+    void change(scope !== next.accountScope ? { ...next, accountScope: scope } : next);
+  }
+
+  /** A write only applies to the account and answer we read. */
   async function exchange(account: Account, given?: { answer: Answer; updatedAt: number | null }) {
     const asked = session;
+    if (given && !kept.accountScope) throw new Error('The account could not be confirmed.');
     const writeId = given ? crypto.randomUUID() : undefined;
     if (writeId) void change(attempting(kept, writeId));
     const response = await account.fetch(
@@ -308,6 +339,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
             body: JSON.stringify({
               consent: given.answer,
               if_updated_at: given.updatedAt,
+              if_scope: kept.accountScope,
               write_id: writeId,
             }),
             signal: timeout(),
@@ -321,9 +353,10 @@ export function pageConsent(parts: ConsentParts): PageConsent {
     const consent = isObject(body) ? body.consent : undefined;
     const answer = readAnswer(consent);
     const updatedAt = isObject(consent) ? consent.updated_at : undefined;
+    const header = response.headers.get('X-Consent-Scope');
+    const scope = header && /^[a-f0-9]{64}$/.test(header) ? header : undefined;
     if (!given && consent === null) {
-      unread = false;
-      void change(accountSays(signedIn(kept), null, env));
+      received(null, null, scope);
       return;
     }
     if (
@@ -337,10 +370,9 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       if (!sameAnswer(given.answer, answer)) throw new Error('The answer could not be kept.');
       void change(accountHas(kept, answer, updatedAt));
     } else {
-      unread = false;
       const id =
         isObject(consent) && typeof consent.write_id === 'string' ? consent.write_id : undefined;
-      void change(accountSays(signedIn(kept), answer, env, updatedAt, id));
+      received(answer, updatedAt, scope, id);
     }
   }
 
@@ -497,8 +529,13 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       // The storage has the answer before anything follows from it. When the host cannot keep it, this
       // rejects and the answer before stays in force.
       const before = kept;
+      const savingIn = session;
       await write(answered(before, given, once));
-      void change(answered(kept, given, once, before));
+      void change(
+        before.account && savingIn !== session
+          ? interrupted(kept, given, once)
+          : answered(kept, given, once, before),
+      );
       tend(true);
     },
     async told() {

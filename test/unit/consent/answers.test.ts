@@ -178,12 +178,22 @@ describe('with an account', () => {
     const before = accountSays(signedIn(nothingKept()), yes, e, 1);
     const kept = answered(before, { usage: false, crashes: true }, e);
     const mine = { usage: false, crashes: true, version: CONSENT_VERSION };
-    expect(kept.account).toEqual({ is: 'unsent', answer: mine, updatedAt: 1 });
+    expect(kept.account).toEqual({
+      is: 'unsent',
+      answer: mine,
+      turnedOff: ['usage'],
+      updatedAt: 1,
+    });
     expect(kept.forgetting).toEqual([id(1)]);
     expect(accountSays(kept, yes, e, 1)).toBe(kept);
     // The service has an answer given earlier, not this one: this one is still to be sent.
     const pending = accountHas(kept, yes, 2);
-    expect(pending.account).toEqual({ is: 'unsent', answer: mine, updatedAt: 2 });
+    expect(pending.account).toEqual({
+      is: 'unsent',
+      answer: mine,
+      turnedOff: ['usage'],
+      updatedAt: 2,
+    });
     expect(accountHas(pending, mine, 3).account).toEqual({
       is: 'read',
       answer: mine,
@@ -196,7 +206,12 @@ describe('with an account', () => {
     const before = accountSays(signedIn(answered(nothingKept(), yes, e)), yes, e, 10);
     const here = answered(before, { usage: true, crashes: false }, e);
     const merged = accountSays(here, { ...yes, usage: false }, e, 11);
-    expect(merged.account).toEqual({ is: 'unsent', answer: no, updatedAt: 11 });
+    expect(merged.account).toEqual({
+      is: 'unsent',
+      answer: no,
+      turnedOff: ['crashes'],
+      updatedAt: 11,
+    });
     expect(merged.device).toEqual(no);
     expect(merged.forgetting).toEqual([id(1)]);
     expect(merged.install).toBeNull();
@@ -208,7 +223,12 @@ describe('with an account', () => {
     const before = accountSays(signedIn(nothingKept()), yes, e, 1);
     const there = accountSays(before, no, e, 2);
     const here = answered(there, { usage: true, crashes: false }, e, before);
-    expect(here.account).toEqual({ is: 'unsent', answer: no, updatedAt: 2 });
+    expect(here.account).toEqual({
+      is: 'unsent',
+      answer: no,
+      turnedOff: ['crashes'],
+      updatedAt: 2,
+    });
     expect(here.install).toBeNull();
   });
 

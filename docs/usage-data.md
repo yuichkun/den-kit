@@ -193,6 +193,14 @@ at sign-in has what this one sent before deleted as well.
 If a change cannot reach the account, den-kit tries again. It checks whether the account
 has changed before saving a pending answer. If it has, den-kit keeps each kind turned off
 in either answer at that check. A later change on another device can still turn it on.
+Turning a switch off counts as a new choice even if the account already says off. An
+older choice waiting on another device cannot undo it.
+
+To check that a pending change belongs to the same account on this device, den-kit
+keeps a comparison value from the account service with the answer. It returns that
+value only with changes to these settings and clears it at sign-out. If the account
+changes, den-kit keeps the device's opt-outs and tells you about any unconfirmed change.
+
 Each change carries a fresh random ID. If the reply is lost, den-kit can recognize its
 own last change and still apply a later choice you made offline. If it cannot tell whose
 change turned a kind off, it keeps that kind off. Check the setting and turn it on again
