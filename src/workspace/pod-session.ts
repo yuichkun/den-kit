@@ -205,7 +205,10 @@ export class PodSession {
   /** Null until the initial file cleanup and git initialization have run on this disk. */
   private repository: boolean | null = null;
   /** Null after read-back. While changes are pending, include explicit writes even if git ignores them. */
-  private unread: Set<string> | null = null;
+  private readonly unread = shallowRef<Set<string> | null>(null);
+  get pendingChanges() {
+    return this.unread.value !== null;
+  }
   private installedFor: string | null = null;
   private builder: PodProcess | null = null;
   private builderStart: Promise<void> | null = null;
@@ -360,7 +363,7 @@ export class PodSession {
     this.parts.value = {};
     this.log.value = [];
     this.builderOutput.value = '';
-    this.unread = null;
+    this.unread.value = null;
     this.installedFor = null;
     this.installFailed = false;
     this.timings.value = {};
@@ -548,15 +551,19 @@ export class PodSession {
     }, 'sync').catch(() => {});
   }
 
-  private async syncFiles() {
+  private async syncFiles(discard = false) {
     const host = this.host!;
     const syncing: PodStatus = { is: 'syncing', message: 'Updating project files…' };
     // Most edits take no time in the project. Avoid blinking on every turn of a knob.
-    if (this.fileStatus?.is === 'failed') this.setFileStatus(syncing);
+    const retry = this.fileStatus?.is === 'failed';
+    if (retry) this.setFileStatus(syncing);
     const timer = setTimeout(() => {
       if (this.status.value.is === 'ready' && !this.otherWork()) this.setFileStatus(syncing);
     }, 300);
     try {
+      // A failed command may have written files. Never let the next caller take credit for them.
+      if ((discard || retry) && this.pendingChanges)
+        await this.keep(() => ({ ok: false, message: 'The operation failed.' }));
       await this.writeAll(false);
       this.setFileStatus(null);
       return host;
@@ -584,6 +591,13 @@ export class PodSession {
     return files;
   }
 
+  private async filesCommand(command: string, cwd = this.projectDir) {
+    const result = await this.host!.run(command, { cwd, timeoutMs: 60_000 });
+    if (result.timedOut || result.exitCode !== 0)
+      throw new PodUnavailable('Could not update the project files.', 'Retry code tools.');
+    return result.output;
+  }
+
   /** Write what changed in the document into the pod (everything on the first sync, removing what the work does not have). */
   private async writeAll(first: boolean) {
     const host = this.host;
@@ -591,14 +605,8 @@ export class PodSession {
     const doc = this.session.doc.value;
     const wanted = this.wanted(doc);
     const assets = assetsOf(doc.files);
-    const filesCommand = async (command: string, cwd = this.projectDir) => {
-      const result = await host.run(command, { cwd, timeoutMs: 60_000 });
-      if (result.timedOut || result.exitCode !== 0)
-        throw new PodUnavailable('Could not update the project files.', 'Retry code tools.');
-      return result.output;
-    };
     if (first) {
-      const listed = await filesCommand(
+      const listed = await this.filesCommand(
         `mkdir -p ${q(this.projectDir)} && cd ${q(this.projectDir)} && find . -path ./node_modules -prune -o -path ./.git -prune -o -path ./dist -prune -o -type f -print`,
         host.home,
       );
@@ -606,7 +614,7 @@ export class PodSession {
         .split('\n')
         .map(l => l.trim().replace(/^\.\//, ''))
         .filter(p => p && !wanted.has(p) && !assets[p] && !checkPath(p));
-      if (stale.length) await filesCommand(`rm -f -- ${stale.map(q).join(' ')}`);
+      if (stale.length) await this.filesCommand(`rm -f -- ${stale.map(q).join(' ')}`);
       this.known.clear();
       this.knownAssets.clear();
     }
@@ -621,7 +629,7 @@ export class PodSession {
     }
     const gone = [...this.known.keys()].filter(p => !wanted.has(p));
     if (gone.length) {
-      await filesCommand(`rm -f -- ${gone.map(q).join(' ')}`);
+      await this.filesCommand(`rm -f -- ${gone.map(q).join(' ')}`);
       for (const p of gone) this.known.delete(p);
       if (gone.some(shown)) changed = true;
     }
@@ -639,7 +647,7 @@ export class PodSession {
     const goneAssets = [...this.knownAssets.keys()].filter(p => !assets[p]);
     // A text file that took an asset's path was written above: it stays.
     const removed = goneAssets.filter(p => !wanted.has(p));
-    if (removed.length) await filesCommand(`rm -f -- ${removed.map(q).join(' ')}`);
+    if (removed.length) await this.filesCommand(`rm -f -- ${removed.map(q).join(' ')}`);
     for (const p of goneAssets) this.knownAssets.delete(p);
     if ([...this.knownAssets.keys()].sort().join('\n') !== assetsBefore) await this.excludeAssets();
     // On the first sync the index is made again after git init (boot).
@@ -662,17 +670,37 @@ export class PodSession {
   async keepChanges(land: Land): Promise<ReadBack> {
     if (!this.host || this.otherWork())
       return { changes: {}, skipped: [], refused: 'The work changed.' };
-    return this.enqueue(() => this.keep(land));
+    return this.enqueueChange(() => this.keep(land));
+  }
+
+  /** Roll back a partial operation in the same queue entry, before the next command or build. */
+  private enqueueChange<T>(job: () => Promise<T>, path?: string) {
+    return this.enqueue(async () => {
+      const pending = (this.unread.value ??= new Set());
+      if (path) pending.add(path);
+      try {
+        return await job();
+      } catch (error) {
+        if (!this.disposed && !this.otherWork() && !this.host?.closed)
+          await this.syncFiles(true).catch(() => {});
+        throw error;
+      }
+    });
   }
 
   /** Already in the queue, before another command can change the same files. */
   private async keep(land?: Land): Promise<ReadBack> {
     if (!land) return { changes: {}, skipped: [] };
+    const kept = await this.readAndKeep(land);
+    this.unread.value = null;
+    return kept;
+  }
+
+  private async readAndKeep(land: Land): Promise<ReadBack> {
     if (this.otherWork()) return { changes: {}, skipped: [], refused: 'The work changed.' };
     const work = this.work;
     const doc = this.session.doc.value;
     const { files, assets, skipped } = await this.readBack(doc);
-    this.unread = null;
     const base = textFiles(doc.files);
     const stored = assetsOf(doc.files);
     const changes: Record<string, FileChange> = {};
@@ -724,8 +752,11 @@ export class PodSession {
       await this.putBackText(Object.keys(files));
       return { changes, skipped, refused: landed.message };
     }
-    // readBack has already recorded these bytes in known. The next document
-    // sync will skip them, so install an accepted manifest before the next command.
+    // Keep the previous disk contents as the comparison point until the work accepts the changes.
+    for (const [path, text] of Object.entries(files))
+      if (text === null) this.known.delete(path);
+      else this.known.set(path, text);
+    // The next document sync will skip these files, so install an accepted manifest here.
     if (typeof files['package.json'] === 'string') await this.install(false).catch(() => undefined);
     // The project holds the work's assets as den-kit would have written them.
     const before = [...this.knownAssets.keys()].sort().join('\n');
@@ -771,12 +802,12 @@ export class PodSession {
         `${path} (used by ${uses.join(', ')}, so den-kit put it back: change those first)`,
       );
     }
-    const listed = await host.run(LIST_FILES, { cwd: this.projectDir, timeoutMs: 60_000 });
+    const listed = await this.filesCommand(LIST_FILES);
     const made: string[] = [];
     const gone: string[] = [];
     // Git discovers new files. An ignore rule or a cut-off listing cannot hide a file we wrote.
-    const paths = new Set(this.unread);
-    for (const line of listed.output.split('\n')) paths.add(line.trim().replace(/^\.\//, ''));
+    const paths = new Set(this.unread.value);
+    for (const line of listed.split('\n')) paths.add(line.trim().replace(/^\.\//, ''));
     for (const path of this.known.keys()) paths.add(path);
     const unreadable: string[] = [];
     const rejected: string[] = [];
@@ -786,9 +817,8 @@ export class PodSession {
       if (isGenerated(path)) {
         const own = this.generated(path);
         const text = await host.readFile(`${this.projectDir}/${path}`);
-        if (text !== null && text !== own) {
-          if (own === undefined)
-            await host.run(`rm -f -- ${q(path)}`, { cwd: this.projectDir, timeoutMs: 10_000 });
+        if (text !== (own ?? null)) {
+          if (own === undefined) await this.filesCommand(`rm -f -- ${q(path)}`);
           else await host.writeFile(`${this.projectDir}/${path}`, own);
           skipped.push(
             path === 'src/kit/controls.ts'
@@ -824,12 +854,15 @@ export class PodSession {
       }
       const text = await host.readFile(`${this.projectDir}/${path}`);
       if (text === null) {
-        if (known !== undefined || this.unread?.has(path)) unreadable.push(path);
+        if (this.unread.value?.has(path)) {
+          skipped.push(`${path} (could not be read after writing)`);
+          rejected.push(path);
+        } else if (known !== undefined) unreadable.push(path);
         continue;
       }
       // The work may already have an edit, addition or deletion waiting to be written.
       // Only a difference from the pod's last copy can belong to the command.
-      if (text === known && template?.[path] !== text && !this.unread?.has(path)) continue;
+      if (text === known && template?.[path] !== text && !this.unread.value?.has(path)) continue;
       if (text === base[path]) {
         this.known.set(path, text);
         continue;
@@ -845,13 +878,11 @@ export class PodSession {
       } else if (byteLength(text) > WORK_LIMITS.textBytes) {
         skipped.push(`${path} (over ${WORK_LIMITS.textBytes / 1024 / 1024} MB)`);
       } else {
-        this.known.set(path, text);
         files[path] = text;
         continue;
       }
-      if (known !== undefined) rejected.push(path);
+      if (known !== undefined || this.unread.value?.has(path)) rejected.push(path);
     }
-    await this.putBackText(rejected);
     // A failed read can also mean permission denied. Ask which entries are missing,
     // by number so even a whole work's worth of long paths fits in the command output.
     if (unreadable.length) {
@@ -868,14 +899,18 @@ export class PodSession {
       for (const [i, path] of unreadable.entries()) {
         if (!absent.has(String(i)) || !this.known.has(path)) {
           skipped.push(`${path} (could not be read)`);
+          rejected.push(path);
           continue;
         }
         const known = this.known.get(path);
-        this.known.delete(path);
         if (base[path] === known) files[path] = null;
-        else if (path in base) skipped.push(`${path} (edited in the work while the command ran)`);
+        else {
+          this.known.delete(path);
+          if (path in base) skipped.push(`${path} (edited in the work while the command ran)`);
+        }
       }
     }
+    await this.putBackText(rejected);
     // The changed and new assets' contents, checked as a file added by hand is and kept. Their sizes come first:
     // a file is read, one at a time, only while the work stays within its limits with it.
     const sizes = await this.sizes([...changed, ...made]);
@@ -984,12 +1019,10 @@ export class PodSession {
   }
   async writeFile(path: string, text: string, land?: Land): Promise<ReadBack> {
     const host = await this.commandHost();
-    return this.enqueue(async () => {
-      this.unread ??= new Set();
+    return this.enqueueChange(async () => {
       await host.writeFile(`${this.projectDir}/${path}`, text);
-      this.unread.add(path);
       return this.keep(land);
-    });
+    }, path);
   }
 
   // ---- commands ---------------------------------------------------------------------------------
@@ -1011,18 +1044,28 @@ export class PodSession {
       MAX_COMMAND_TIMEOUT,
       Math.max(1000, options.timeoutMs ?? COMMAND_TIMEOUT),
     );
-    const result = await this.enqueue(async () => {
+    const run = async () => {
       const entry = this.begin(options.who, command);
-      // den-kit's own commands put back what they change; others are read back after them.
-      if (options.who !== 'den-kit') this.unread ??= new Set();
-      const completed = await host.run(command, {
-        cwd: this.projectDir,
-        timeoutMs,
-        onOutput: text => this.progress(entry, text),
-      });
+      let completed: PodRunResult;
+      try {
+        completed = await host.run(command, {
+          cwd: this.projectDir,
+          timeoutMs,
+          onOutput: text => this.progress(entry, text),
+        });
+      } catch (error) {
+        this.end(entry, {
+          ...entry,
+          output: entry.output + String(error),
+          ms: Date.now() - entry.at,
+        });
+        throw error;
+      }
       this.end(entry, completed);
       return { result: completed, ...(await this.keep(land)) };
-    });
+    };
+    // den-kit's own commands put back what they change.
+    const result = await (options.who === 'den-kit' ? this.enqueue(run) : this.enqueueChange(run));
     // A command may have stopped the project builder, or fixed what kept it from starting: start it again.
     if (host === this.host && !this.otherWork() && !this.builder?.running) {
       this.crashes = 0;
@@ -1235,11 +1278,7 @@ export class PodSession {
       await host.writeFile(`${this.projectDir}/${path}`, bytes);
       written.push(path);
     }
-    if (gone.length)
-      await host.run(`rm -f -- ${gone.map(q).join(' ')}`, {
-        cwd: this.projectDir,
-        timeoutMs: 60_000,
-      });
+    if (gone.length) await this.filesCommand(`rm -f -- ${gone.map(q).join(' ')}`);
     await this.indexAssets(written, []);
   }
 
@@ -1257,11 +1296,7 @@ export class PodSession {
         this.known.set(path, own);
       }
     }
-    if (gone.length)
-      await host.run(`rm -f -- ${gone.map(q).join(' ')}`, {
-        cwd: this.projectDir,
-        timeoutMs: 60_000,
-      });
+    if (gone.length) await this.filesCommand(`rm -f -- ${gone.map(q).join(' ')}`);
     if (back.some(shown)) this.reloads.value++;
   }
 
@@ -1351,7 +1386,7 @@ export class PodSession {
     const wanted = this.wanted(doc);
     const assets = Object.values(assetsOf(doc.files));
     return (
-      !this.unread &&
+      !this.pendingChanges &&
       wanted.size === this.known.size &&
       [...wanted].every(([path, text]) => this.known.get(path) === text) &&
       assets.length === this.knownAssets.size &&
