@@ -20,6 +20,8 @@ import { TOOL_ACTIVITY } from '../../../src/ai/llm.ts';
 import type { RenderRequest } from '../../../src/sound/compile/protocol.ts';
 import { analyse } from '../../../src/sound/analysis.ts';
 import { checkPlugin } from '../../../src/screen/checks.ts';
+import { controlWriter } from '../../../src/editor/play.ts';
+import { testSession } from '../../helpers/test-session.ts';
 
 function workspace(extra: Partial<WorkspaceDeps> = {}, doc = starter('bass', catalog)) {
   const renders: Array<Omit<RenderRequest, 'id' | 'kind'>> = [];
@@ -59,6 +61,90 @@ function workspace(extra: Partial<WorkspaceDeps> = {}, doc = starter('bass', cat
   };
   return { ws: new LlmWorkspace(deps), renders, compiles, landed, state };
 }
+
+describe('checking edits while the plugin plays', () => {
+  async function playing() {
+    const session = testSession();
+    session.loadStarter('bass');
+    const { ws } = workspace({
+      verifyEdits: true,
+      images: true,
+      read: () => session.doc.value,
+      land: intents => {
+        const r = session.commit(intents, { author: { kind: 'ai-llm', take: 'edit' } });
+        return r.ok ? { ok: true } : { ok: false, message: r.error.message };
+      },
+    });
+    const edit = await ws.call('kit_apply_ops', {
+      ops: [
+        {
+          op: 'addControl',
+          id: 'tone',
+          label: 'Tone',
+          for: { node: 'filter1', port: 'resonance' },
+        },
+        { op: 'setValue', node: 'gain1', port: 'gain', value: 0.3 },
+      ],
+    });
+    expect(edit.success, edit.text).toBe(true);
+    expect(ws.needsListen).toBe(true);
+    const write = controlWriter(session);
+    const move = (value: number, by?: string) => {
+      const before = session.doc.value;
+      write('tone', { value }, false, by, by);
+      expect(session.doc.value).not.toBe(before);
+    };
+    return { ws, session, move };
+  }
+
+  it('returns both checks for a snapshot while parts keep moving a wired knob', async () => {
+    const { ws, move } = await playing();
+    move(1, 'canvas');
+    const look = ws.call('kit_look', {});
+    const listen = ws.call('kit_listen', {});
+    move(2, 'canvas');
+    move(3, 'code');
+    expect(await look).toMatchObject({
+      success: true,
+      imageDataUrl: expect.stringMatching(/^data:image/),
+    });
+    expect(await listen).toMatchObject({ success: true, text: expect.stringContaining('dBFS') });
+    expect((await ws.call('kit_finish', {})).success).toBe(true);
+  });
+
+  it('rejects a listen when the person turns the same knob between two part moves', async () => {
+    const { ws, move } = await playing();
+    const listen = ws.call('kit_listen', {});
+    move(1, 'canvas');
+    move(2);
+    move(3, 'canvas');
+    expect((await listen).success).toBe(false);
+    expect(ws.needsListen).toBe(true);
+    expect((await ws.call('kit_listen', {})).success).toBe(true);
+  });
+
+  it('rejects a listen when wiring changes even if the next move comes from a part', async () => {
+    const { ws, session, move } = await playing();
+    const listen = ws.call('kit_listen', {});
+    const to = { node: 'filter1', port: 'resonance' };
+    expect(session.commit([{ op: 'disconnectInput', to }]).ok).toBe(true);
+    move(1, 'canvas');
+    expect((await listen).success).toBe(false);
+    expect((await ws.call('kit_finish', {})).text).toContain('kit_listen');
+  });
+
+  it('rejects a label change during the final design check but accepts another move', async () => {
+    const { ws, session, move } = await playing();
+    expect((await ws.call('kit_listen', {})).success).toBe(true);
+    const stale = ws.call('kit_finish', {});
+    expect(session.commit([{ op: 'setLabel', node: 'tone', label: 'Filter' }]).ok).toBe(true);
+    move(4, 'canvas');
+    expect((await stale).success).toBe(false);
+    const current = ws.call('kit_finish', {});
+    move(5, 'canvas');
+    expect((await current).success).toBe(true);
+  });
+});
 
 const BOX = [
   { op: 'addNode', node: { id: 'box1', type: 'kit.codebox' } },

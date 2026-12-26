@@ -77,6 +77,17 @@ export const authorLabel = (a: Author) =>
 const sameAuthor = (a: Author, b: Author) => authorLabel(a) === authorLabel(b);
 const PERSON: Author = { kind: 'human' };
 
+// Consecutive moves by the plugin share a token, even across gestures. An intervening edit,
+// undo or replacement breaks the run. Keep no documents alive and no record in the work.
+const partMoves = new WeakMap<PatchDocument, symbol>();
+
+/** Are these the same edit, apart from controls played by canvases and code parts? */
+export function sameExceptPartMoves(a: PatchDocument, b: PatchDocument): boolean {
+  if (a === b) return true;
+  const run = partMoves.get(a);
+  return run !== undefined && run === partMoves.get(b);
+}
+
 /** What an undo did: the work after it, and the later changes by someone else that it kept. */
 export interface Undone {
   doc: PatchDocument;
@@ -462,6 +473,11 @@ export function commit(
     baseRevision: doc.revision,
   };
   history.record(tx, result.doc.revision, doc.nodes);
+  if (author.kind === 'part' && result.ops.every(op => op.op === 'setValue')) {
+    const run = partMoves.get(doc) ?? Symbol();
+    partMoves.set(doc, run);
+    partMoves.set(result.doc, run);
+  }
   return { ok: true, doc: result.doc, ops: result.ops, created: result.created, tx };
 }
 

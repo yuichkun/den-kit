@@ -57,6 +57,7 @@ import type { ToolOutput } from '../host/ai.ts';
 import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
 import { isText, isTextPath, textFiles } from '../work/files.ts';
 import { describeKey, fileOf, type ChangeKey } from '../work/changes.ts';
+import { sameExceptPartMoves } from '../work/history.ts';
 import { MAX_TEXT, fieldOf, joinLines, shown, within, type Line, type Mark } from './shown.ts';
 import { oneLine, pageOf, type Lists, type Row } from './pages.ts';
 
@@ -955,11 +956,9 @@ export class LlmWorkspace {
         ? `The patch still has problems from before:\n${blocking.slice(0, 6).map(formatIssue).join('\n')}`
         : 'Nothing reaches Out yet, so it is silent.';
     } else if (generated.hash && generated.hash === previous.hash) {
-      // Turning a knob changes the sound without recompiling the audio program.
-      checkSound =
-        checkSound &&
-        Object.keys(generated.values).some(key => generated.values[key] !== previous.values[key]);
-      report = checkSound ? 'Updated the sound without recompiling.' : 'The sound is unchanged.';
+      // Both knob values and the files a Sampler plays can change without recompiling.
+      checkSound &&= !sameSound(before, doc, previous, catalog, generated);
+      report = checkSound ? 'Updated the sound.' : 'The sound is unchanged.';
     } else {
       const compiled = await this.deps.compile(generated, doc);
       if (!compiled.ok)
@@ -1056,7 +1055,7 @@ export class LlmWorkspace {
     const seen = await this.deps.look(doc, picture);
     if (performance.now() >= deadline)
       return { success: false, text: 'The plugin check timed out.' };
-    if (this.deps.verifyEdits && this.deps.read() !== doc)
+    if (this.deps.verifyEdits && !sameExceptPartMoves(doc, this.deps.read()))
       return {
         success: false,
         text: 'The patch changed during the check. Call kit_look on the latest design.',
@@ -1546,7 +1545,7 @@ export class LlmWorkspace {
     // Manual edits can change the sound without advancing the AI's pending revision.
     if (unheard !== undefined && this.unheard === unheard) {
       const live = this.deps.read();
-      if (live !== doc && !sameSound(doc, live, first, catalog))
+      if (!sameExceptPartMoves(doc, live) && !sameSound(doc, live, first, catalog))
         return {
           success: false,
           text: 'The sound changed during playback. Listen to the latest patch with kit_listen.',
@@ -1568,12 +1567,18 @@ export class LlmWorkspace {
   }
 }
 
-function sameSound(doc: PatchDocument, live: PatchDocument, original: Generated, catalog: Catalog) {
+function sameSound(
+  doc: PatchDocument,
+  live: PatchDocument,
+  original: Generated,
+  catalog: Catalog,
   // The generator includes the title in a comment in the hashed source.
-  const latest = generate({ ...live, name: doc.name }, catalog);
+  latest = generate({ ...live, name: doc.name }, catalog),
+) {
   if (latest.hash !== original.hash) return false;
   if (Object.keys(original.values).some(key => original.values[key] !== latest.values[key]))
     return false;
+  if (original.assets.length !== latest.assets.length) return false;
   const slots = currentAssets(live, catalog, latest);
   return currentAssets(doc, catalog, original).every(
     ({ path }, i) => slots[i]?.path === path && live.files[path] === doc.files[path],
