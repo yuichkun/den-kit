@@ -1,6 +1,6 @@
 // Tonic — a tanpura-style drone to sing or practise over.
-// One string is a part (String): a slow square wave, offset by the copy's
-// number, plucks it once per cycle; a saw rings through a warm lowpass and a
+// One string is a part (String): its gate opens for one beat of a four-beat
+// cycle, delayed by the copy's number; a saw rings through a warm lowpass and a
 // narrow band that slides down from high overtones to the note as the pluck
 // dies (the buzz of the bridge, "jawari"). The part runs ×4 and its Interval
 // gives each copy its own string by an `each` spread: the lower fifth (Pa), two
@@ -30,8 +30,8 @@ export const TONIC_CIRCLE = `// The tanpura, lying on its side. The gourd, on th
 // joined to it by a bow along the ring. The ring is turned half a step so that
 // the neck leaves the gourd between two notes. The four strings (Pa, Sa, Sa, Sa
 // below; the low ones thicker) run from the bridge on the gourd along the neck,
-// over the nut, to their pegs. A pluck is heard as a jump in the output level:
-// the next string in turn shakes and dies away; between the bridge and the
+// over the nut, to their pegs. The strings follow the pace, keeping time with
+// the low Sa in the sound. Each shakes and dies away; between the bridge and the
 // thread (Jawari, kjaw) it buzzes. The bridge is the drone's meter, laid over
 // the canvas: the louder it sounds, the higher the bone pales up it.
 // Over the neck is the practice staff, a line for each note the strings play
@@ -131,28 +131,55 @@ export function hallAt(edge, tw, w, h, hand) {
   }
   return spot(a0);
 }
+// Four periods of Sa contain two of the low Sa and almost three of Pa. Measure
+// just the low Sa in that window, even while the other strings are ringing.
+function bass(wave, hz) {
+  const n = Math.min(wave.length, Math.round(4 * 6000 / hz)); // the canvas gets every eighth sample at 48 kHz
+  let re = 0, im = 0;
+  for (let k = 0; k < n; k++) {
+    const a = 2 * TAU * k / n, v = wave[wave.length - n + k];
+    re += v * Math.cos(a);
+    im += v * Math.sin(a);
+  }
+  return 2 * Math.hypot(re, im) / n;
+}
+// Run at the string's pace from the first sound. A screen opened mid-drone
+// waits for the low Sa instead of counting an already ringing string as Pa.
+// Its next attack also brings the drawing back in time if the clocks drift.
+function follow(f, gap, hz) {
+  const s = f.state, prev = s.clock;
+  if (!f.level) {
+    if (!prev || f.t - prev.t > gap) s.clock = null;
+    return;
+  }
+  const low = f.wave ? bass(f.wave, hz) : 0;
+  const strike = prev && low > Math.max(0.008, 1.8 * prev.bass) && f.t - prev.lowAt > 2 * gap;
+  let beat = null;
+  if (strike) beat = 3;
+  else if (!prev && (prev === null || !f.wave?.[0])) beat = 0;
+  else if (prev?.beat != null) beat = (prev.beat + (f.t - prev.t) / gap) % 4;
+  if (beat !== null && (prev?.beat == null || Math.floor(beat) !== Math.floor(prev.beat))) {
+    s.plucks.push({ t: f.t - (beat % 1) * gap, i: Math.floor(beat) });
+  }
+  s.clock = {
+    t: f.t, beat,
+    lowAt: strike ? f.t : prev?.lowAt ?? -Infinity,
+    bass: prev ? low + (prev.bass - low) * Math.exp(-f.dt / 0.12) : low,
+  };
+}
 export default {
   setup(ctx, f) {
-    Object.assign(f.state, { prev: 0, last: -10, string: 3, amp: [0, 0, 0, 0], rings: [], plucks: [], drag: null });
+    if (!f.state.plucks) Object.assign(f.state, { plucks: [], drag: null });
   },
   draw(ctx, f) {
     const s = f.state, w = f.w, h = f.h;
     const field = f.color('bg'), wine = f.color('accent'), bone = '#fff1d6', wood = '#5a0c1c';
-    const sa = ((Math.round(f.value('ksa')) % 12) + 12) % 12, pa = (sa + 7) % 12;
+    const midi = Math.round(f.value('ksa')), hz = 440 * Math.pow(2, (midi - 69) / 12);
+    const sa = ((midi % 12) + 12) % 12, pa = (sa + 7) % 12;
     const jaw = f.value('kjaw'), hall = f.value('kspace'), bpm = f.value('kbpm');
     ctx.clearRect(0, 0, w, h);
-    // A pluck: the output jumps up; the next string in turn shakes.
     const gap = 60 / Math.max(20, bpm);
-    if (f.level > s.prev * 1.12 + 0.002 && f.t - s.last > gap * 0.55) {
-      s.last = f.t;
-      s.string = (s.string + 1) % 4;
-      s.amp[s.string] = 1;
-      s.rings.push(f.t);
-      s.plucks.push({ t: f.t, i: s.string });
-    }
-    s.prev = s.prev * 0.9 + f.level * 0.1;
-    for (let i = 0; i < 4; i++) s.amp[i] *= Math.exp(-f.dt / 1.4);
-    s.rings = s.rings.filter(t0 => f.t - t0 < 3);
+    follow(f, gap, hz);
     s.plucks = s.plucks.filter(q => f.t - q.t < (STAFF.now - STAFF.lines + 20) / STAFF.speed);
     const p = f.pointer, under = s.drag || (p && p.over ? zone(p.x, p.y, jaw) : null);
     // The room round the gourd: its rings, thin and apart, more of them and further out the more the hall holds
@@ -170,8 +197,9 @@ export default {
       ctx.globalAlpha = (under === 'hall' ? 1 : 0.75) * (1 - i / 8);
       ctx.beginPath(); ctx.arc(CX, CY, ROOM + ((reach - ROOM) * i) / rings, 0, TAU); ctx.stroke();
     }
-    for (const t0 of s.rings) {
+    for (const { t: t0 } of s.plucks) {
       const age = (f.t - t0) / 3;
+      if (age >= 1) continue;
       ctx.globalAlpha = (1 - age) * (0.25 + 0.6 * hall);
       ctx.lineWidth = 1.25 * (1 - age) + 0.5;
       ctx.beginPath(); ctx.arc(CX, CY, ROOM + age * REACH * hall, 0, TAU); ctx.stroke();
@@ -201,8 +229,9 @@ export default {
       ctx.beginPath(); ctx.roundRect(x - 7, y - 5, 14, 10, 5); ctx.fillStyle = wine; ctx.fill();
     }
     // The next plucks, as the pace sets them, coming in whole from the staff's right end.
-    for (let k = 1; k <= 3; k++) {
-      const t = Math.max(s.last, f.t - gap) + k * gap, i = (s.string + k) % 4, x = xAt(t), y = LINE_OF[i];
+    const beat = s.clock ? s.clock.beat : -1;
+    for (let k = 1; beat !== null && k <= 3; k++) {
+      const t = f.t + (k - beat % 1) * gap, i = (Math.floor(beat) + k) % 4, x = xAt(t), y = LINE_OF[i];
       if (x < STAFF.now + 4 || x > STAFF.x1 - 9) continue;
       ctx.globalAlpha = Math.min(1, (STAFF.x1 - 9 - x) / 24);
       ctx.beginPath(); ctx.roundRect(x - 7, y - 5, 14, 10, 5);
@@ -281,7 +310,9 @@ export default {
     // The four strings shaking, from the bridge to their pegs; between the bridge and the thread they buzz.
     const tx = threadX(jaw);
     for (let i = 0; i < 4; i++) {
-      const a = s.amp[i], lit = i === s.string ? Math.max(0, 1 - (f.t - s.last) / 1.2) : 0;
+      const q = s.plucks.findLast(q => q.i === i);
+      const a = q ? Math.exp(-(f.t - q.t) / 1.4) : 0;
+      const lit = q && q === s.plucks.at(-1) ? Math.max(0, 1 - (f.t - q.t) / 1.2) : 0;
       ctx.strokeStyle = bone;
       ctx.lineWidth = LOW[i] ? 2.6 : 1.7;
       ctx.globalAlpha = 0.72 + 0.28 * lit;
@@ -308,7 +339,6 @@ export default {
     ctx.quadraticCurveTo(tx, CY + treach + 3, tx - 7, CY + treach + 7);
     ctx.stroke(); ctx.lineCap = 'butt';
     // The tonic, as a singer asks for it: the note and its octave, and its pitch.
-    const midi = Math.round(f.value('ksa')), hz = 440 * Math.pow(2, (midi - 69) / 12);
     ctx.fillStyle = wine; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
     const note = NAMES[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
     ctx.font = '700 32px system-ui, sans-serif';
@@ -410,12 +440,13 @@ export function tonic(catalog: Catalog) {
       [
         // ---- one string: plucked once a cycle, at its own beat ----
         add('idx1', 'kit.copy', { label: 'Which string' }),
-        add('when1', 'kit.mul', { label: 'Its beat', values: { b: 0.25 } }),
+        // The gate opens in the last quarter of the cycle. Start there and delay each copy by one beat.
+        add('when1', 'kit.scale', { label: 'Its beat', values: { scale: -0.25, offset: 0.75 } }),
         add('lfo1', 'den.musicalLfo', {
           label: 'Cycle',
-          config: { mode: 'tempo', waveform: 'square', beatsPerCycle: '4' },
+          config: { mode: 'tempo', beatsPerCycle: '4' },
         }),
-        add('gate1', 'kit.compare', { label: 'Pluck', values: { b: 0 } }),
+        add('gate1', 'kit.compare', { label: 'Pluck', values: { b: 0.75 } }),
         add('env1', 'den.envelope', {
           label: 'Ring',
           values: { attack: 0.003, decay: 3.5, sustain: 0, release: 3 },
@@ -437,9 +468,9 @@ export function tonic(catalog: Catalog) {
           values: { level1: 0.7, level2: 1.6 },
         }),
         add('vca1', 'kit.mul', { label: 'String out' }),
-        wire('idx1.index', 'when1.a'),
+        wire('idx1.index', 'when1.in'),
         wire('when1.out', 'lfo1.phaseOffset'),
-        wire('lfo1.value', 'gate1.a'),
+        wire('lfo1.phase', 'gate1.a'),
         wire('gate1.out', 'env1.gate'),
         wire('note1.out', 'note2.a'),
         wire('idx1.random', 'wob1.in'),
