@@ -14,7 +14,7 @@ export interface Analysis {
   scope: Map<NodeId, Scope>;
   /** Evaluation order inside one sample. */
   order: { pre: NodeId[]; voice: NodeId[]; post: NodeId[] };
-  /** Nodes that contribute to an output (Out or a probe widget). */
+  /** Nodes that contribute to an output or decide when a voice ends. */
   live: Set<NodeId>;
   issues: Issue[];
 }
@@ -81,7 +81,11 @@ export function findCycle(doc: PatchDocument): NodeId[] | null {
   return null;
 }
 
-export function analyze(doc: PatchDocument, catalog: Catalog): Analysis {
+export function analyze(
+  doc: PatchDocument,
+  catalog: Catalog,
+  voiceRoots: Iterable<NodeId> = [],
+): Analysis {
   const issues: Issue[] = [];
   const ids = Object.keys(doc.nodes).sort();
   const edges = Object.values(doc.edges).sort((a, b) => a.id.localeCompare(b.id));
@@ -198,15 +202,21 @@ export function analyze(doc: PatchDocument, catalog: Catalog): Analysis {
     (previous.get(edge.to.node) ?? previous.set(edge.to.node, []).get(edge.to.node)!).push(
       edge.from.node,
     );
-  const live = new Set<NodeId>(sinks);
-  const stack = [...sinks];
-  while (stack.length)
-    for (const n of previous.get(stack.pop()!) ?? [])
-      if (!live.has(n) && doc.nodes[n]) {
-        live.add(n);
-        stack.push(n);
-      }
-  if (mixes.some(m => live.has(m))) for (const v of voiceIns) live.add(v);
+  const live = new Set<NodeId>();
+  const trace = (stack: NodeId[]) => {
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (live.has(id) || !doc.nodes[id]) continue;
+      live.add(id);
+      for (const n of previous.get(id) ?? []) stack.push(n);
+    }
+  };
+  trace(sinks);
+  if (mixes.some(m => live.has(m))) {
+    for (const v of voiceIns) live.add(v);
+    // Keep the work's release controls without pulling in the audio of unheard layers.
+    trace([...voiceRoots]);
+  }
   // A control has one value for every voice, so a per-voice signal cannot move one the sound reads.
   for (const edge of edges) {
     const target = doc.nodes[edge.to.node];

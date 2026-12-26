@@ -234,6 +234,8 @@ export interface Flattened {
   shared: Record<NodeId, Record<PortId, string>>;
   /** Problems with the parts and stacks themselves (a missing definition, a part inside itself…), on original ids. */
   issues: Issue[];
+  /** When hearing one part, each live Voice Mix in the full work → the node driving its done input. */
+  soloDone?: ReadonlyMap<NodeId, NodeId>;
   /** False when there was nothing to expand. */
   expanded: boolean;
 }
@@ -811,8 +813,16 @@ export function flatten(
 
   // Past the cap the patch is not played: keep the nodes for the message, drop the cables.
   const flat: PatchDocument = { ...doc, nodes: out, edges: flatEdges, parts: {} };
+  const result: Flattened = {
+    doc: flat,
+    origin,
+    edges: edgeOrigin,
+    shared,
+    issues,
+    expanded: true,
+  };
   if (options.solo?.length && !capped)
-    solo(flat, catalog, options.solo, {
+    result.soloDone = solo(flat, catalog, options.solo, {
       doc,
       root,
       childOf,
@@ -822,7 +832,7 @@ export function flatten(
       reserveNode,
     });
   if (capped) flat.edges = {};
-  return { doc: flat, origin, edges: edgeOrigin, shared, issues, expanded: true };
+  return result;
 }
 
 /** Hear one part alone: its first output that carries sound (and the second, as the right channel) go to Out instead of what normally does, never a gate such as an envelope's done; copies are summed. */
@@ -882,7 +892,6 @@ function solo(
     });
     return;
   }
-  for (const e of Object.values(flat.edges)) if (e.to.node === out.id) delete flat.edges[e.id];
   const sides = (['left', 'right'] as const).map((port, i) => {
     const refs = sources[i];
     if (!refs?.length) return null;
@@ -905,7 +914,18 @@ function solo(
     });
     return { node: sum, port: 'out' };
   });
-  const scope = analyze(flat, catalog).scope;
+  // Find what ends a voice before replacing the connections to Out.
+  const { scope, live } = analyze(flat, catalog);
+  const done = new Map<NodeId, NodeId>();
+  for (const e of Object.values(flat.edges)) {
+    if (e.to.node === out.id) delete flat.edges[e.id];
+    else if (
+      e.to.port === 'done' &&
+      flat.nodes[e.to.node]?.type === 'kit.voiceMix' &&
+      live.has(e.to.node)
+    )
+      done.set(e.to.node, e.from.node);
+  }
   sides.forEach((from, i) => {
     if (!from) return;
     const port = i ? 'right' : 'left';
@@ -933,6 +953,7 @@ function solo(
       to: { node: out.id, port },
     };
   });
+  return done;
 }
 
 // ---- mapping back ------------------------------------------------------------------------
