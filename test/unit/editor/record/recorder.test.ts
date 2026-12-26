@@ -23,7 +23,7 @@ function setup(begin?: RecorderParts['begin']) {
         }),
     ),
     name: () => 'My Bass',
-    save: vi.fn(),
+    save: vi.fn<RecorderParts['save']>().mockResolvedValue('saved'),
     toast: vi.fn(),
     taken: vi.fn<NonNullable<RecorderParts['taken']>>(),
   };
@@ -58,6 +58,59 @@ describe('a recording', () => {
     await recorder.start({ target: 'window', mark: true });
     expect(parts.begin).toHaveBeenCalledOnce();
     expect(recorder.state.value).toMatchObject({ is: 'recording', target: 'audio' });
+  });
+
+  it.each([
+    [choice, 'wav', 'saved'],
+    [choice, 'wav', 'canceled'],
+    [{ target: 'window', mark: true }, 'mp4', 'saved'],
+    [{ target: 'window', mark: false }, 'mp4', 'failed'],
+  ] as const)(
+    'waits for the final save result for %o (%s, %s)',
+    async (what, extension, result) => {
+      const { recorder, parts, take, file } = setup();
+      vi.mocked(take.finish).mockResolvedValueOnce({ file, extension });
+      parts.save.mockImplementationOnce(
+        () => new Promise(resolve => setTimeout(() => resolve(result), 120_001)),
+      );
+      await vi.advanceTimersByTimeAsync(3000);
+      await recorder.start(what);
+      const since = performance.now();
+      await vi.advanceTimersByTimeAsync(2500);
+      const saving = recorder.stop();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(parts.save).toHaveBeenCalledExactlyOnceWith(`My_Bass.${extension}`, file);
+      expect(recorder.state.value).toEqual({ is: 'saving', target: what.target });
+      expect(parts.taken).not.toHaveBeenCalled();
+      await recorder.start(choice);
+      expect(parts.begin).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      await saving;
+      expect(parts.taken).toHaveBeenCalledExactlyOnceWith({
+        ...what,
+        mark: 'mark' in what ? what.mark : undefined,
+        since,
+        ms: 2500,
+        result,
+      });
+      expect(parts.toast).not.toHaveBeenCalled();
+      expect(recorder.state.value).toEqual({ is: 'idle' });
+    },
+  );
+
+  it('reports a failed save if the host cannot return a result', async () => {
+    const { recorder, parts } = setup();
+    parts.save.mockRejectedValueOnce(new Error('Connection lost.'));
+    await recorder.start(choice);
+    await recorder.stop();
+    expect(parts.taken).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ result: 'failed', reason: 'error' }),
+    );
+    expect(parts.toast).toHaveBeenCalledExactlyOnceWith(
+      'error',
+      'Could not save the recording: Connection lost.',
+    );
+    expect(recorder.state.value).toEqual({ is: 'idle' });
   });
 
   it('lets the person try again after a stalled start and ignores the old stop callback', async () => {
@@ -192,11 +245,13 @@ describe('a recording', () => {
   it('tells what became of it: saved with how long it ran, or why it did not start or save', async () => {
     const saved = setup();
     await saved.recorder.start({ target: 'window', mark: true });
+    const since = performance.now();
     await vi.advanceTimersByTimeAsync(2500);
     await saved.recorder.stop();
     expect(saved.parts.taken).toHaveBeenCalledExactlyOnceWith({
       target: 'window',
       mark: true,
+      since,
       ms: 2500,
       result: 'saved',
     });
@@ -204,10 +259,12 @@ describe('a recording', () => {
     const unsaved = setup();
     vi.mocked(unsaved.take.finish).mockRejectedValueOnce(new Error('Out of memory.'));
     await unsaved.recorder.start(choice);
+    const unsavedSince = performance.now();
     await unsaved.recorder.stop();
     expect(unsaved.parts.taken).toHaveBeenCalledExactlyOnceWith({
       target: 'audio',
       mark: undefined,
+      since: unsavedSince,
       ms: 0,
       result: 'failed',
       reason: 'error',

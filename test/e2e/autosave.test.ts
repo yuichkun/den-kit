@@ -53,6 +53,58 @@ it('keeps saved work intact when storage does not answer at startup and opens on
   }
 });
 
+it('records the final export and recording outcomes before the desktop run ends', async () => {
+  const { page, errors } = await openKit(h, {
+    path: 'desktop.html',
+    initScript: nativeAPI(h.bridge!.token, { version: '0.1.0', update: { state: 'off' } }),
+  });
+  try {
+    await waitCompiled(page);
+    await page.evaluate(async () => {
+      const module = '/src/editor/usage/recorder.ts';
+      const { Usage }: typeof import('../../src/editor/usage/recorder.ts') = await import(module);
+      const fixture = (window as any).__desktopTest;
+      fixture.records = [];
+      const usage = new Usage({ record: (_, record) => fixture.records.push(record) }, null);
+      usage.begin({
+        id: crypto.randomUUID(),
+        install: crypto.randomUUID(),
+        began: null,
+        off: [],
+        lost: { dropped: 0, invalid: 0, off: 0 },
+      });
+      window.__kit.usage = usage;
+      window.denKitShell!.saveFile = name =>
+        new Promise(resolve => {
+          if (name.endsWith('.wav')) fixture.finishAudio = () => resolve('failed');
+          else fixture.finishExport = () => resolve('saved');
+        });
+    });
+    await page.getByTestId('patch-menu').click();
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.waitForFunction(() => !!(window as any).__desktopTest.finishExport);
+    await page.getByTestId('rec-open').click();
+    await page.getByTestId('rec-audio').click();
+    await page.getByTestId('rec-start').click();
+    await page.getByTestId('rec-stop').click();
+    await page.waitForFunction(() => !!(window as any).__desktopTest.finishAudio);
+    const records = await page.evaluate(async () => {
+      const fixture = (window as any).__desktopTest;
+      const closing = (window as any).__denKitBeforeQuit();
+      fixture.finishExport();
+      fixture.finishAudio();
+      await closing;
+      return fixture.records as import('../../src/host/usage.ts').UsageRecord[];
+    });
+    assert.equal(records.find(record => record.name === 'work.export')?.props?.ok, true);
+    assert.equal(records.find(record => record.name === 'record.take')?.props?.result, 'failed');
+    assert.equal(records.at(-1)?.name, 'app.stop');
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
 it('lets the person retry an autosave download after a stalled file read', async () => {
   const doc = starter('pad', catalog);
   const bytes = Uint8Array.of(1, 2, 3);

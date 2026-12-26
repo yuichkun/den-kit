@@ -1,6 +1,7 @@
 // Recording a work from den-kit: its sound alone as a WAV file, or a video with its sound as an MP4 file.
 // One recording runs at a time. `state` says where it stands, and nothing outside this file changes it.
 import { markRaw, shallowRef } from 'vue';
+import type { Host, SaveResult } from '../../host/index.ts';
 import { withDeadline } from '../../work/deadline.ts';
 import { fileStem } from '../../work/work-file.ts';
 
@@ -50,16 +51,20 @@ export type RecordState =
       limit: ReturnType<typeof setTimeout>;
     };
 
-/** What became of a recording the person started: it was saved, they declined when the host asked, or it failed. */
-export interface Taken {
+/** What became of a recording, with its start on the page's clock and its length in ms if it ran. */
+export type Taken = {
   target: Target;
-  result: 'saved' | 'canceled' | 'failed';
   /** A video carries den-kit's mark. */
   mark?: boolean;
-  reason?: 'declined' | 'refused' | 'error';
-  /** How long it ran, in milliseconds. */
-  ms?: number;
-}
+} & (
+  | { since: number; ms: number; result: SaveResult; reason?: 'error' }
+  | {
+      since?: never;
+      ms?: never;
+      result: 'canceled' | 'failed';
+      reason: 'declined' | 'refused' | 'error';
+    }
+);
 
 /** What the recorder works with. */
 export interface RecorderParts {
@@ -70,7 +75,7 @@ export interface RecorderParts {
   begin(choice: Choice, ended: (says?: string) => void, signal: AbortSignal): Promise<Take>;
   /** The name of the work, which names the file. */
   name(): string;
-  save(name: string, file: Blob): void;
+  save: Host['saveFile'];
   toast(kind: 'info' | 'warn' | 'error', text: string): void;
   /** Told what became of each recording. */
   taken?(take: Taken): void;
@@ -78,9 +83,9 @@ export interface RecorderParts {
 
 /** A recording ends by itself after this long: it is kept in memory until it is saved. */
 export const LIMIT_MS = 10 * 60_000;
-// Starting may include the person choosing a tab. Saving waits only for the file, not a save dialog.
+// Starting may include choosing a tab. The finish deadline covers making the file. The save dialog can wait.
 const START_MS = 120_000;
-const SAVE_MS = 60_000;
+const FINISH_MS = 60_000;
 
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -156,11 +161,14 @@ export class Recorder {
     if (state.is !== 'recording') return;
     clearTimeout(state.limit);
     this.state.value = { is: 'saving', target: state.target };
-    const taken = { target: state.target, mark: state.mark, ms: performance.now() - state.since };
+    const { target, mark, since } = state;
+    const taken = { target, mark, since, ms: performance.now() - since };
     try {
-      const { file, extension } = await withDeadline(SAVE_MS, signal => state.take.finish(signal));
-      this.parts.save(`${fileStem(this.parts.name())}.${extension}`, file);
-      this.parts.taken?.({ ...taken, result: 'saved' });
+      const { file, extension } = await withDeadline(FINISH_MS, signal =>
+        state.take.finish(signal),
+      );
+      const result = await this.parts.save(`${fileStem(this.parts.name())}.${extension}`, file);
+      this.parts.taken?.({ ...taken, result });
     } catch (error) {
       this.parts.toast(
         'error',

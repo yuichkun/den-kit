@@ -56,6 +56,9 @@ export interface DeviceFacts {
   engine_version?: number;
 }
 
+/** A save that failed has already been explained to the person. */
+export type SaveResult = 'saved' | 'canceled' | 'failed';
+
 export interface Host {
   /** Available even when the host has no updater. */
   build?: AppBuild;
@@ -65,6 +68,8 @@ export interface Host {
   telemetry?(record: Record<string, unknown>): void;
   /** What den-kit keeps on this computer (docs/architecture.md, Interfaces: Storage). */
   storage: Storage;
+  /** Give the person a file, keeping it available for retries until they finish choosing where to save it. */
+  saveFile(name: string, file: Blob): Promise<SaveResult>;
   /** AI access. */
   ai: AI | Absent;
   /** The person's account apart from AI sign-in. */

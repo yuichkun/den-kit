@@ -2,7 +2,7 @@
 // (desktop/preload.ts) gives the page the local bridge token, what the release says about the data
 // den-kit may send, the device's facts, and the app's own services (account, updates,
 // pictures of the window, storage in the app's data folder, work permissions,
-// files from URLs, files opened from the system); this file turns them into the Host (src/host),
+// files from URLs, opening and saving files); this file turns them into the Host (src/host),
 // with the person's answer about that data (consent/page.ts), and starts the editor.
 import configuredWorkspace from 'virtual:kit-workspace';
 import type { Absent, Host, Lifecycle, PodFactory } from '../../src/host/index.ts';
@@ -95,6 +95,12 @@ const host: Host = {
   // The page knows its own engine, and the main process the rest.
   about: { host: 'desktop', device: sentDevice({ ...browserDevice(), ...shell.runtime.device }) },
   storage,
+  saveFile: (name, file) =>
+    shell.saveFile(
+      name,
+      file.size,
+      async (start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer()),
+    ),
   ai: editorAI(
     bridge,
     windowCapture(rect => shell.capturePage(rect)),

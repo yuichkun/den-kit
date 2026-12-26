@@ -36,6 +36,31 @@ if (process.isMainFrame && location.origin === expectedOrigin) {
     checkForUpdates: () => ipcRenderer.invoke('den-kit:check-updates'),
     installUpdate: () => ipcRenderer.invoke('den-kit:install-update'),
     storage: request => ipcRenderer.invoke('den-kit:storage', request),
+    saveFile: (name, size, read) =>
+      new Promise((resolve, reject) => {
+        // Each save has its own channel. The main process asks for one slice at a time, including on retry.
+        const { port1, port2 } = new MessageChannel();
+        const failed = () => {
+          reject(new Error('The file could not be saved.'));
+          port1.close();
+        };
+        port1.onmessageerror = failed;
+        port1.addEventListener('close', failed);
+        port1.onmessage = async ({ data }) => {
+          if (data === 'saved' || data === 'failed' || data === 'canceled') {
+            resolve(data);
+            port1.close();
+            return;
+          }
+          if (!data) return failed();
+          try {
+            port1.postMessage(await read(data.start, data.end));
+          } catch {
+            port1.postMessage(null);
+          }
+        };
+        ipcRenderer.postMessage('den-kit:save-file', { name, size }, [port2]);
+      }),
     fetch: (url, maxBytes) => ipcRenderer.invoke('den-kit:fetch', { url, maxBytes }),
     workPermissions: (origin, allowed) =>
       ipcRenderer.invoke('den-kit:work-permissions', { origin, allowed }),

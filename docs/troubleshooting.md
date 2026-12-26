@@ -78,6 +78,11 @@ the work right away with **Patch** → **Export**, and choose where to save the 
 den-kit keeps trying to save as you edit. While the warning is visible, further failures
 show no additional warning. After it disappears, the next failed save shows it again.
 
+If the desktop app cannot save an export or recording, choose **Save As…** to try again
+with the same file. Choose another location or free up space first. To replace a file,
+you need space for both copies until the new one is complete. Canceling the save dialog
+discards an unsaved recording.
+
 If saving or importing into **My parts** fails, the palette shows the last saved library.
 Choose **My parts** → **Export…** to keep a copy of that library. Remove parts you no
 longer need and try the save or import again.

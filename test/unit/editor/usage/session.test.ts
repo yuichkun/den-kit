@@ -139,6 +139,24 @@ describe('a work file', () => {
     expect(named('work.module').every(each => each.parent === state!.seq)).toBe(true);
   });
 
+  it.each(['saved', 'failed', 'canceled'] as const)(
+    'waits for the save result before recording an export (%s)',
+    async result => {
+      const { session, named } = setup();
+      session.loadStarter('bass');
+      playable(session);
+      const save = vi.fn(async (bytes: Uint8Array) => {
+        expect(bytes.length).toBeGreaterThan(0);
+        expect(named('work.export')).toEqual([]);
+        return result;
+      });
+      await session.exportWork(save);
+      expect(save).toHaveBeenCalledOnce();
+      expect(named('work.export')).toHaveLength(1);
+      expect(named('work.export')[0]!.props!.ok).toBe(result === 'saved');
+    },
+  );
+
   it('is recorded without a playable build when the sound does not compile', async () => {
     const { session, named } = setup();
     session.loadStarter('bass');

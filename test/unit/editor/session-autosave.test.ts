@@ -155,3 +155,23 @@ describe('autosave', () => {
     expect(setItem).not.toHaveBeenCalled();
   });
 });
+
+it('keeps the page available while the host is saving a file and reports a broken connection', async () => {
+  const saveFile = vi
+    .fn<Host['saveFile']>()
+    .mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve('saved'), 500)));
+  const { kit } = session(false, { saveFile } as unknown as Host);
+  const saved = kit.saveFile('Bass.wav', new Blob(['audio']));
+  const done = vi.fn();
+  const flush = kit.flush().then(done);
+  await vi.advanceTimersByTimeAsync(499);
+  expect(done).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await flush;
+  expect(done).toHaveBeenCalledOnce();
+  expect(await saved).toBe('saved');
+  saveFile.mockRejectedValueOnce(new Error('Connection lost'));
+  expect(await kit.saveFile('Bass.mp4', new Blob(['video']))).toBe('failed');
+  expect(kit.toasts.value.at(-1)?.text).toMatch(/Bass.mp4.*another location/);
+  await kit.flush();
+});

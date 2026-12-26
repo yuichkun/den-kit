@@ -79,7 +79,11 @@ describe('a saved work that cannot be read when the editor opens', () => {
       'Autosave could not be read (Autosave checksum mismatch (corrupted write).), and den-kit could not keep a copy of it, so it saves nothing over it. Export this work to keep it. Use Patch → Export autosave copy to save the original.',
     ]);
     expect(kit.autosaveCopies.value.map(copy => copy.raw)).toEqual([UNREADABLE]);
-    expect(await kit.exportAutosaveCopy(UNREADABLE)).toBeNull();
+    for (const result of ['failed', 'canceled'] as const) {
+      await kit.exportAutosaveCopy(UNREADABLE, async () => result);
+      expect(kit.toasts.value.at(-1)?.text).not.toContain('as text');
+    }
+    expect(await kit.exportAutosaveCopy(UNREADABLE, async () => 'saved')).toBeNull();
     expect(kit.toasts.value.at(-1)?.text).toContain('as text');
   });
 });
