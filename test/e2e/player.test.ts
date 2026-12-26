@@ -1014,6 +1014,128 @@ export default part({ mount(root, kit) {
     await page.close();
   });
 
+  it('plays slow Sampler and codebox downloads but stops a stalled one', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    await page.evaluate(async wav => {
+      const k = window.__kit;
+      await k.addAssetFile(new File([new Uint8Array(wav)], 'tone.wav', { type: 'audio/wav' }));
+      await k.addAssetFile(new File([new Uint8Array([1, 2, 3])], 'gain.bin'));
+      // Only audible when both files arrive.
+      const code = `import { defineSubgraph, f32, i32, type Node } from '@unworklet/core';
+import { bytes } from '@den-kit/assets';
+export default defineSubgraph(() => {
+  const gain = bytes('assets/gain.bin');
+  return { tick: (i: { in: Node<'f32'> }) => ({ out: i.in.mul(f32(gain.at(i32(0)))) }) };
+});`;
+      const edit = k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'smp',
+            type: 'den.samplePlayer',
+            config: { sound: 'assets/tone.wav', loop: true },
+            values: { gate: true },
+          },
+        },
+        { op: 'addNode', node: { id: 'box', type: 'kit.codebox', code } },
+        { op: 'connect', from: { node: 'smp', port: 'out' }, to: { node: 'box', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'box', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]);
+      if (!edit.ok) throw Error(edit.error.message);
+    }, toneWav(0.5));
+    await waitCompiled(page);
+    await page.getByTestId('patch-menu').click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const file = entriesOf(readFileSync(await (await download).path()));
+    const site = await serve(file, ISOLATED);
+    assert.deepEqual(errors, []);
+    await page.close();
+
+    for (const stall of [false, true]) {
+      const player = await h.browser.newPage();
+      await player.clock.install();
+      await player.goto(site + '/build/index.html');
+      await player.getByTestId('player-start').waitFor();
+      // Leave the player's initial checks alone. Deliver the actual files in thirds, 35 s apart.
+      await player.evaluate(stall => {
+        const get = window.fetch;
+        const downloads: { path: string; pieces: number }[] = [];
+        (window as any).downloads = downloads;
+        window.fetch = async (...args) => {
+          const response = await get(...args);
+          if (!response.url.includes('/assets/')) return response;
+          const data = new Uint8Array(await response.arrayBuffer());
+          const signal = args[1]!.signal!;
+          const size = Math.ceil(data.length / 3);
+          const download = { path: new URL(response.url).pathname, pieces: 0 };
+          downloads.push(download);
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                const timer = setInterval(() => {
+                  const from = download.pieces++ * size;
+                  controller.enqueue(data.slice(from, from + size));
+                  if (download.pieces === 3) controller.close();
+                  if (download.pieces === 3 || (stall && downloads[0] === download))
+                    clearInterval(timer);
+                }, 35_000);
+                signal.addEventListener('abort', () => {
+                  clearInterval(timer);
+                  controller.error(signal.reason);
+                  (window as any).aborted = download.path;
+                });
+              },
+            }),
+          );
+        };
+      }, stall);
+      await player.getByTestId('player-start').click();
+      const message = player.getByTestId('player-message');
+      await player.waitForFunction(() => (window as any).downloads.length);
+      // Let the audio device render before moving the page's clock.
+      const now = await player.evaluate(
+        () => (window as any).__player.engine.outAnalyser.context.currentTime,
+      );
+      await player.waitForFunction(
+        t => (window as any).__player.engine.outAnalyser.context.currentTime > t + 0.01,
+        now,
+      );
+      if (stall) {
+        const path = await player.evaluate(() => (window as any).downloads[0].path);
+        await player.clock.fastForward(35_000);
+        await player.clock.fastForward(50_000);
+        assert.equal(await message.count(), 0);
+        await player.clock.fastForward(11_000);
+        await message.filter({ hasText: path.slice('/build/'.length) }).waitFor();
+        assert.equal(await player.evaluate(() => (window as any).aborted), path);
+      } else {
+        for (let i = 0; i < 2; i++) {
+          const transfer = await player.waitForFunction(
+            index => (window as any).downloads[index],
+            i,
+          );
+          for (let piece = (await transfer.jsonValue()).pieces; piece < 3; piece++)
+            await player.clock.fastForward(35_000);
+        }
+        await player.waitForFunction(() => {
+          const analyser: AnalyserNode = (window as any).__player.engine.outAnalyser;
+          const data = new Float32Array(analyser.fftSize);
+          analyser.getFloatTimeDomainData(data);
+          return data.some(value => Math.abs(value) > 0.1);
+        });
+        assert.equal(await message.count(), 0);
+      }
+      await player.close();
+    }
+  });
+
   it('exports the work without a truncated build when sizing a sound times out, then retries', async () => {
     const { page, errors } = await openKit(h);
     try {
@@ -1157,7 +1279,9 @@ export default part({ mount(root, kit) {
       await player.reload();
       await player.getByTestId('player-start').click();
       await player.waitForFunction(() => (window as any).decoding);
-      await player.clock.fastForward(90_001);
+      await player.clock.fastForward(70_000);
+      assert.equal(await player.getByTestId('player-message').count(), 0);
+      await player.clock.fastForward(20_001);
       await player
         .getByRole('alert')
         .filter({ hasText: /assets\/long.wav.*reload/i })

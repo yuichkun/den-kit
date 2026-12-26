@@ -32,7 +32,7 @@ import { computerKeys } from '../screen/computer-keys.ts';
 import { applyIntents, type Intent } from '../work/ops.ts';
 import { partAssets } from '../screen/part-assets.ts';
 import { soundDuration } from '../sound/duration.ts';
-import { assetText } from '../work/files.ts';
+import { assetText, fileTooLarge } from '../work/files.ts';
 import { parseDocument } from '../work/persistence.ts';
 import type { PatchDocument } from '../work/schema.ts';
 import { assetFontFamilies, assetsOf, isFontAsset } from '../work/ui.ts';
@@ -159,9 +159,10 @@ const analyser = (probe: number) =>
 /** Tells the address of ?played= that the sound started, the first time it does. */
 const reportFirstSound = firstSoundReport(location.href);
 
+const FILE_WAIT_MS = 60_000;
 /** One of the build's own files, or why the build cannot be played without it. */
 async function buildFile<T>(path: string, read: (response: Response) => Promise<T>): Promise<T> {
-  return withDeadline(60_000, async signal => {
+  return withDeadline(FILE_WAIT_MS, async signal => {
     const r = await fetch(path, { signal });
     if (!r.ok)
       throw new Error(
@@ -295,13 +296,41 @@ function partsAddress(named: string | null): string | null {
   }
 }
 
+/** Wait for the next bytes of a Sampler or codebox file, then give decoding its full time. */
+function soundFile(path: string): AssetLoad['read'] {
+  return async (signal, restart) => {
+    restart(FILE_WAIT_MS);
+    const response = await fetch(path, { signal });
+    if (!response.ok || !response.body) {
+      void response.body?.cancel();
+      return null;
+    }
+    let received = 0;
+    const body = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          if (!chunk.length) return;
+          received += chunk.length;
+          const error = fileTooLarge(path, received);
+          if (error) throw new Error(error);
+          restart(FILE_WAIT_MS);
+          controller.enqueue(chunk);
+        },
+      }),
+    );
+    const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+    restart();
+    return bytes;
+  };
+}
+
 /** The audio assets the sound reads, from the build's files. */
 function loads(): AssetLoad[] {
   return currentAssets(doc.value!, catalog, generated.value!).map(({ slot, path }) => ({
     event: slot.event,
     kind: slot.kind,
     key: path,
-    read: async () => new Uint8Array(await buildFile(path, r => r.arrayBuffer())),
+    read: soundFile(path),
     report: usable => {
       if (usable) unavailable.value.delete(path);
       else unavailable.value.add(path);
