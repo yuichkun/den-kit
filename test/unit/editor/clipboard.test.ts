@@ -11,6 +11,7 @@ import { workAssetUses } from '../../../src/work/asset-uses.ts';
 import { bundleHash, extractBundle } from '../../../src/work/library.ts';
 import { parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { assetsOf } from '../../../src/work/ui.ts';
+import { writeWorkFile } from '../../../src/work/work-file.ts';
 import { starter } from '../../../src/work/starters.ts';
 import { useModuleLimit } from '../../helpers/module-limit.ts';
 
@@ -354,6 +355,22 @@ describe('pasting a part use with its definition', () => {
       expect(uses).toContain(nested?.part);
     },
   );
+
+  it("pastes a part into an imported work and keeps that work's credit for the same sound", async () => {
+    const { session, sound } = await copySamplerAndVca();
+    expect(session.commit([{ op: 'makePart', ids: ['smp1'], name: 'Drum' }]).ok).toBe(true);
+    expect(copySelection(session, ['drum1'])).toBe(true);
+    session.loadStarter('pad');
+    const existing = { ...sound, source: { title: 'Bass drum', license: 'CC0' } };
+    expect(session.commit([{ op: 'addAsset', asset: existing }]).ok).toBe(true);
+    const { bytes } = await writeWorkFile(session.doc.value, hash => session.assets.bytes(hash));
+    expect(await session.importWork(bytes)).toBe(true);
+    expect(assetsOf(session.doc.value.files)[kick]).toEqual(existing);
+
+    expect(await paste(session)).toBe(true);
+    expect(session.doc.value.nodes.smp1?.config.sound).toBe(kick);
+    expect(assetsOf(session.doc.value.files)).toEqual({ [kick]: existing });
+  });
 
   it('leaves a part with a conflicting file behind and pastes the other module', async () => {
     const { session } = await copySamplerAndVca();

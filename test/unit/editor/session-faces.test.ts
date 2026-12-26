@@ -134,6 +134,33 @@ const PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
 describe('screen parts', () => {
+  it('makes a screen part from a saved picture and a shipped photo after reopening', () => {
+    const storage = memoryStorage();
+    const session = makeSession(storage);
+    decorate(session);
+    const wood = SHOWCASE_ASSETS['assets/den-kit/wood.jpg']!;
+    const added = session.commit([
+      { op: 'addAsset', asset: wood },
+      {
+        op: 'addElement',
+        element: {
+          kind: 'image',
+          id: 'wood1',
+          asset: wood.id,
+          rect: { x: 0, y: 0, w: 320, h: 160 },
+        },
+      },
+    ]);
+    if (!added.ok) throw added.error;
+    session.saveNow();
+
+    const reopened = makeSession(storage);
+    expect(reopened.restore()).toBe(true);
+    expect(reopened.makeScreenPart(['wood1', 'logo1'], 'Badge')).toMatchObject({ ok: true });
+    expect(reopened.doc.value.files).toEqual(session.doc.value.files);
+    expect(faceOnPlugin(reopened.doc.value, 'badge1')).toHaveLength(2);
+  });
+
   it('decorations become a part that is only a screen: one undo, nothing added to the sound, its face is what was selected', () => {
     const session = makeSession(memoryStorage());
     decorate(session);
