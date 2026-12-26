@@ -69,7 +69,9 @@ export function copySelection(
     .map(id => doc.ui.elements[id] ?? doc.nodes[id]!);
   if (!ids.size && !layers.length) return false;
   // A control copied without its target needs the value it had when copied.
-  const nodes = [...ids].map(id => controlWithValues(doc, doc.nodes[id]!, session.catalog));
+  const nodes = [...ids].map(id =>
+    session.catalog.withCurrentInputs(controlWithValues(doc, doc.nodes[id]!, session.catalog)),
+  );
   const parts: Copied['parts'] = new Map();
   for (const { part, id } of nodes) {
     if (!part || !doc.parts[part] || parts.has(part)) continue;

@@ -195,14 +195,17 @@ export async function buildPlayable(session: KitSession, doc: PatchDocument, sha
     version: PLAYABLE_VERSION,
     output,
     document: JSON.parse(
-      serializeDocument({
-        ...doc,
-        files: Object.fromEntries(
-          Object.entries(doc.files).filter(
-            ([path, file]) => isContent(file) || path.startsWith(ASSETS),
+      serializeDocument(
+        {
+          ...doc,
+          files: Object.fromEntries(
+            Object.entries(doc.files).filter(
+              ([path, file]) => isContent(file) || path.startsWith(ASSETS),
+            ),
           ),
-        ),
-      }),
+        },
+        session.catalog,
+      ),
     ),
     processor: {
       hash: artifact.hash,

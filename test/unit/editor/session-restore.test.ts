@@ -11,7 +11,12 @@ import { hashString } from '../../../src/work/hash.ts';
 import { applyIntents } from '../../../src/work/ops.ts';
 import { emptyDocument } from '../../../src/work/schema.ts';
 import { starter } from '../../../src/work/starters.ts';
-import { WORK_FILE_FORMAT, WORK_FILE_VERSION, writeWorkFile } from '../../../src/work/work-file.ts';
+import {
+  readWorkFile,
+  WORK_FILE_FORMAT,
+  WORK_FILE_VERSION,
+  writeWorkFile,
+} from '../../../src/work/work-file.ts';
 import { writeZip } from '../../../src/work/zip.ts';
 
 function memoryStorage(): StorageLike {
@@ -211,6 +216,40 @@ describe.each(['work file', 'patch text'] as const)('importing %s', source => {
 });
 
 describe('opening the saved work', () => {
+  it('saves only the current steps but keeps the full pattern in the editor', async () => {
+    const storage = memoryStorage();
+    const here = session(storage);
+    here.restore('bass');
+    const edit = here.commit([
+      {
+        op: 'addNode',
+        node: { id: 'seq1', type: 'kit.stepSequencer', values: { a1: true, a9: true } },
+      },
+      { op: 'setConfig', node: 'seq1', key: 'steps', value: 8 },
+    ]);
+    if (!edit.ok) throw edit.error;
+    here.saveNow();
+    const again = session(storage);
+    expect(again.restore('bass')).toBe(true);
+    expect(again.toasts.value).toEqual([]);
+    const seq = again.doc.value.nodes.seq1;
+    expect(seq.config.steps).toBe(8);
+    expect(seq.values.a1).toBe(true);
+    expect(seq.values).not.toHaveProperty('a9');
+    expect(JSON.parse(here.exportText()).nodes.seq1.values).toEqual(seq.values);
+
+    here.compileApart = async () => {
+      throw new Error('No compiler');
+    };
+    const file = await readWorkFile(await here.exportWork(), catalog);
+    if (!file.ok) throw new Error(file.error);
+    expect(file.report).toEqual([]);
+    expect(file.doc.nodes.seq1.values).toEqual(seq.values);
+
+    expect(here.commit([{ op: 'setConfig', node: 'seq1', key: 'steps', value: 16 }]).ok).toBe(true);
+    expect(here.doc.value.nodes.seq1.values.a9).toBe(true);
+  });
+
   it('recovers readable modules from an autosave with a malformed file tree', () => {
     const storage = memoryStorage();
     const doc = starter('pad', catalog);

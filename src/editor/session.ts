@@ -2136,7 +2136,8 @@ export class KitSession {
     const recovery = this.autosaveRecovery.value;
     if (this.autosaveHeld || (recovery && recovery.status !== 'kept')) return;
     try {
-      this.storage.setItem(AUTOSAVE_KEY, JSON.stringify(makeSaveRecord(this.doc.value)));
+      const record = makeSaveRecord(this.doc.value, Date.now(), catalog);
+      this.storage.setItem(AUTOSAVE_KEY, JSON.stringify(record));
     } catch {
       this.recordNotSaved(AUTOSAVE_KEY);
     }
@@ -2180,7 +2181,7 @@ export class KitSession {
     });
   }
   exportText() {
-    return serializeDocument(this.doc.value);
+    return serializeDocument(this.doc.value, catalog);
   }
   /**
    * The work as a work file: its record, the contents of its files (a file that opens anywhere) and its playable
@@ -2224,6 +2225,7 @@ export class KitSession {
       doc,
       hash => this.assets.bytes(hash).catch(() => null),
       build,
+      catalog,
     );
     // Each file is named once: what the work file leaves out, its build lacks too.
     if (written.missing.length)

@@ -6,6 +6,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import type { AIWay } from '../host/ai.ts';
 import type { Account, ConversationLine, PagePicture, Picture } from '../host/index.ts';
+import { catalog } from '../sound/blocks/index.ts';
 import { listAssets } from '../work/asset-list.ts';
 import { mayReadAssetsInCode, workAssetUses } from '../work/asset-uses.ts';
 import { withDeadline } from '../work/deadline.ts';
@@ -129,7 +130,7 @@ export function workBytes(doc: PatchDocument, assets: ReadonlySet<string>): numb
   const { files } = workToSend(doc, assets);
   // The record's text files are counted one by one below: they can hold megabytes, and the
   // rest of the record is small enough to write out whenever the work changes.
-  let bytes = serializeDocument({ ...doc, files: {} }).length;
+  let bytes = serializeDocument({ ...doc, files: {} }, catalog).length;
   const contents = new Map<string, number>();
   for (const file of Object.values(files)) {
     if (isText(file)) bytes += file.text.length;
@@ -487,8 +488,11 @@ export class Feedback {
       const files: Array<[string, Uint8Array]> = [];
       if (screenshot) files.push([FILE_NAMES.screenshot, screenshot.data]);
       if (work) {
-        const written = await writeWorkFile(work, hash =>
-          this.session.assets.bytes(hash).catch(() => null),
+        const written = await writeWorkFile(
+          work,
+          hash => this.session.assets.bytes(hash).catch(() => null),
+          undefined,
+          catalog,
         );
         signal.throwIfAborted();
         if (written.bytes.byteLength > FEEDBACK_LIMITS.fileBytes)

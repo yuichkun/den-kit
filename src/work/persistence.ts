@@ -55,11 +55,12 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-/** The document as JSON. */
-export function serializeDocument(doc: PatchDocument): string {
+/** The document as JSON. For a live patch, use its catalog to omit inactive inputs. */
+export function serializeDocument(doc: PatchDocument, catalog?: Catalog): string {
   // A part's ports are worked out from its definition when the file is read.
   const nodes = Object.fromEntries(
-    Object.entries(doc.nodes).map(([id, n]) => {
+    Object.entries(doc.nodes).map(([id, node]) => {
+      const n = catalog ? catalog.withCurrentInputs(node) : node;
       if (!n.iface) return [id, n];
       const { iface: _, ...rest } = n;
       return [id, rest];
@@ -810,8 +811,12 @@ export interface SaveRecord {
   text: string;
 }
 
-export function makeSaveRecord(doc: PatchDocument, now = Date.now()): SaveRecord {
-  const text = serializeDocument(doc);
+export function makeSaveRecord(
+  doc: PatchDocument,
+  now = Date.now(),
+  catalog?: Catalog,
+): SaveRecord {
+  const text = serializeDocument(doc, catalog);
   return { savedAt: now, checksum: hashString(text), text };
 }
 
