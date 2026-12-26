@@ -928,7 +928,9 @@ function checkProps(v: unknown): Record<string, string | number | boolean> {
   }
   return out;
 }
-const SVG_START = /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i;
+
+// Stop each comment at its first closing marker, even when no SVG follows.
+const SVG_START = /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<svg[\s>]/i;
 
 /** Check (and normalise) one element. */
 export function checkElement(v: unknown, ctx: CheckContext): UiElement {

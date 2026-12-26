@@ -225,6 +225,28 @@ describe('the plugin screen: decorations', () => {
     expect(apply(doc, { op: 'addNode', node: { type: 'den.lfo' } }).created).toEqual(['lfo1']);
   });
 
+  it('reads each leading SVG comment once and drops only the element with no SVG', () => {
+    const doc = emptyDocument();
+    const rect = { x: 0, y: 0, w: 10, h: 10 };
+    const header = '<?xml version="1.0"?>\n' + '<!-- label -->\n'.repeat(28);
+    const logo = { id: 'logo', kind: 'svg' as const, rect, svg: header + '<svg></svg>' };
+    doc.ui.elements = { logo, bad: { ...logo, id: 'bad', svg: header + '<html>' } };
+    doc.ui.order = ['bad', 'logo'];
+    const json = JSON.stringify(doc);
+    const started = performance.now();
+    const read = parseDocument(json, catalog);
+    expect(performance.now() - started).toBeLessThan(500);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.doc.ui.elements).toEqual({ logo });
+    expect(read.doc.ui.order).toEqual(['logo']);
+    expect(read.report).toMatchObject([
+      {
+        code: 'dropped-element',
+        message: 'Dropped plugin element "bad": svg must be SVG markup starting with <svg>.',
+      },
+    ]);
+  });
+
   it('refuses what cannot be drawn safely and names the choices; the document stays as it was', () => {
     const doc = base(),
       before = JSON.stringify(doc);
