@@ -509,6 +509,8 @@ describe('expanding copies', () => {
         const id = Object.values(flat.edges).find(e => e.to.node === node && e.to.port === port)!
           .from.node;
         if (id === 'v1') return 3;
+        if (flat.nodes[id]!.type === 'kit.clamp')
+          return Math.min(values[`${id}_max`]!, Math.max(values[`${id}_min`]!, input(id, 'in')));
         return input(id, 'in') * values[`${id}_scale`]! + values[`${id}_offset`]!;
       };
       const filters = Object.values(flat.nodes).filter(n => n.type === 'den.stateVariableFilter');
@@ -975,32 +977,39 @@ describe('weight instead of a node count', () => {
     expect(v.issues.find(i => i.code === 'too-big')).toMatchObject({ severity: 'error' });
     expect(generate(huge, catalog).source).toBe('');
   });
-  it('counts the scales on a part parameter cable towards the expansion cap', () => {
+  it('counts scales and sums towards the expansion cap in either cable order', () => {
     const part = apply(
       emptyDocument('bank'),
       {
         op: 'addNode',
-        node: {
-          id: 'osc1',
-          type: 'den.oscillator',
-          count: 32,
-          spread: { frequency: { kind: 'harmonic' } },
-        },
+        node: { id: 'mul1', type: 'kit.mul', count: 37, spread: { b: { kind: 'harmonic' } } },
       },
-      { op: 'makePart', ids: ['osc1'], name: 'Bank' },
-      { op: 'setCount', node: 'bank1', count: 32 },
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      { op: 'connect', from: { node: 'mul1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+      { op: 'makePart', ids: ['mul1'], name: 'Bank' },
+      { op: 'setCount', node: 'bank1', count: 27 },
       { op: 'addNode', node: { id: 'v1', type: 'kit.value' } },
     ).doc;
     expect(flatten(part, catalog).issues).toEqual([]);
     const wired = apply(part, {
       op: 'connect',
       from: { node: 'v1', port: 'out' },
-      to: { node: 'bank1', port: 'frequency' },
+      to: { node: 'bank1', port: 'b' },
     }).doc;
-    const flat = flatten(wired, catalog);
-    expect(flat.issues).toContainEqual(expect.objectContaining({ code: 'too-many-nodes' }));
-    expect(Object.keys(flat.doc.nodes)).toHaveLength(MAX_EXPANDED);
-    expect(flat.doc.edges).toEqual({});
+    // 999 copies, 999 scales, Value and Out fit exactly until the first sum.
+    const output = Object.values(wired.edges).find(e => e.to.node === 'out1')!;
+    const open = apply(wired, { op: 'disconnect', id: output.id }).doc;
+    expect(flatten(open, catalog).issues).toEqual([]);
+    const reconnected = apply(open, { op: 'connect', from: output.from, to: output.to }).doc;
+    for (const flat of [
+      flatten(wired, catalog),
+      flatten(reconnected, catalog),
+      flatten(open, catalog, { solo: ['bank1'] }),
+    ]) {
+      expect(flat.issues).toContainEqual(expect.objectContaining({ code: 'too-many-nodes' }));
+      expect(Object.keys(flat.doc.nodes)).toHaveLength(MAX_EXPANDED);
+      expect(flat.doc.edges).toEqual({});
+    }
   });
   it('a part used many times inside parts used many times stops at the cap instead of hanging', () => {
     // Part B (one oscillator) ×64 inside part A, A ×64 in the patch: 4096 copies, past the cap.

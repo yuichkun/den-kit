@@ -132,6 +132,25 @@ export function spreadShape(
   return { scale: 1, offset: 0 };
 }
 
+/**
+ * A log knob in a part can be arbitrarily close to zero. Map stores Draw's
+ * ratio as two endpoints so even a large multiplier fits. Other patterns
+ * use the same Map so switching patterns stays a live edit.
+ */
+export function spreadMap(
+  spread: Spread,
+  k: number,
+  base: number,
+  { scale, offset }: { scale: number; offset: number },
+) {
+  const drawn = spread.kind === 'each' ? spread.values?.[k] : undefined;
+  if (base > 0 && drawn !== undefined && drawn > 0)
+    return { inMin: 0, inMax: base, outMin: 0, outMax: drawn };
+  // Step towards zero so an offset at the limit still leaves room for the second endpoint.
+  const step = offset > 0 ? -1 : 1;
+  return { inMin: 0, inMax: step, outMin: offset, outMax: offset + step * scale };
+}
+
 /** The furthest a spread may reach, either way: 10 octaves on a log knob, the knob's whole range otherwise. */
 export function spreadReach(port: PortDef): number {
   if (port.scale === 'log') return 10;

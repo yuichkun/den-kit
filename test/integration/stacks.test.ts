@@ -6,9 +6,10 @@ import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { renderOffline } from '@unworklet/offline';
 import { faceIntents } from '../../src/screen/faces.ts';
 import { catalog } from '../../src/sound/blocks/index.ts';
-import { generate } from '../../src/sound/codegen.ts';
+import { currentValues, generate } from '../../src/sound/codegen.ts';
 import { applyIntents, type Intent } from '../../src/work/ops.ts';
 import { flatten } from '../../src/work/parts.ts';
+import { parseDocument, serializeDocument } from '../../src/work/persistence.ts';
 import { PHRASES, phraseEvents } from '../../src/sound/phrases.ts';
 import { emptyDocument, type PatchDocument } from '../../src/work/schema.ts';
 import { validate } from '../../src/work/validate.ts';
@@ -196,6 +197,107 @@ describe('copies sound like the same modules built by hand', () => {
     );
     for (const [name, doc] of Object.entries({ part, face, wired }))
       expect(difference((await render(doc))[0]!, b[0]!), name).toBe(0);
+  });
+  it('drawn copies follow a part knob down to tiny log values and stop at its limits', async () => {
+    const bank = (scale: 'linear' | 'log', value: number, drawn: number) =>
+      apply(
+        emptyDocument('levels'),
+        {
+          op: 'addNode',
+          node: {
+            id: 'level1',
+            type: 'kit.value',
+            config: { scale, min: 0, max: scale === 'log' ? 30 : 4 },
+            count: 2,
+            values: { value },
+            spread: { value: { kind: 'each', values: [drawn, drawn] } },
+          },
+        },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        {
+          op: 'connect',
+          from: { node: 'level1', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+        },
+        { op: 'makePart', ids: ['level1'], name: 'Bank' },
+        { op: 'setCount', node: 'bank1', count: scale === 'log' ? 2 : 3 },
+        {
+          op: 'setSpread',
+          node: 'bank1',
+          port: 'value',
+          spread: scale === 'log' ? { kind: 'range', amount: 8 } : { kind: 'harmonic' },
+        },
+      );
+    // The third copy receives 4 (the maximum) as the base for its drawing.
+    const linear = bank('linear', 2, 0);
+    const face = apply(linear, ...faceIntents(linear, catalog, 'bank1').intents);
+    expect(peak((await render(face))[0]!)).toBe(0);
+    // At −8 octaves, the drawing multiplies the incoming signal by 1,280,000.
+    const log = apply(
+      bank('log', 0.001, 5),
+      { op: 'addNode', node: { id: 'v1', type: 'kit.value', values: { value: 0.002 } } },
+      { op: 'connect', from: { node: 'v1', port: 'out' }, to: { node: 'bank1', port: 'value' } },
+    );
+    const before = generate(
+      apply(log, {
+        op: 'setSpread',
+        node: 'bank1',
+        port: 'value',
+        spread: { kind: 'range', amount: 7 },
+      }),
+      catalog,
+    );
+    expect(generate(log, catalog).hash).toBe(before.hash);
+    const live = currentValues(log, catalog, before);
+    for (const p of before.params) {
+      expect(live[p.name]).toBeGreaterThanOrEqual(p.min);
+      expect(live[p.name]).toBeLessThanOrEqual(p.max);
+    }
+    // Twice the knob value plays twice the drawing, across four copies summed at ×1/√4.
+    expect(peak((await render(log))[0]!)).toBeCloseTo(20, 4);
+    // A single use can also start close to zero.
+    const single = apply(
+      log,
+      { op: 'setCount', node: 'bank1', count: 1 },
+      { op: 'setValue', node: 'bank1', port: 'value', value: 0.000001 },
+      { op: 'setValue', node: 'v1', port: 'value', value: 0.000001 },
+    );
+    expect(peak((await render(single))[0]!)).toBeCloseTo(5 * Math.sqrt(2), 4);
+  });
+  it('saved cable ids neither name the spread nodes nor collide with another copy', async () => {
+    const doc = apply(
+      emptyDocument('pair'),
+      {
+        op: 'addNode',
+        node: { id: 'mul1', type: 'kit.mul', count: 2, spread: { b: { kind: 'harmonic' } } },
+      },
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      { op: 'connect', from: { node: 'mul1', port: 'out' }, to: { node: 'out1', port: 'left' } },
+      { op: 'makePart', ids: ['mul1'], name: 'Bank' },
+      { op: 'setCount', node: 'bank1', count: 2 },
+      { op: 'addNode', node: { id: 'bank2', type: 'kit.part', part: 'bank' } },
+      { op: 'connect', from: { node: 'bank2', port: 'out' }, to: { node: 'out1', port: 'right' } },
+      { op: 'addNode', node: { id: 'v1', type: 'kit.value', values: { value: 0.1 } } },
+      { op: 'connect', from: { node: 'v1', port: 'out' }, to: { node: 'bank1', port: 'b' } },
+      { op: 'connect', from: { node: 'v1', port: 'out' }, to: { node: 'bank2', port: 'b' } },
+    );
+    const reference = await render(doc);
+    for (const [bank1, bank2] of [
+      ['pitch-1', '1'],
+      ['pitch', 'pitch_0'],
+    ] as const) {
+      const saved = JSON.parse(serializeDocument(doc)) as PatchDocument;
+      saved.edges = Object.fromEntries(
+        Object.values(saved.edges).map(e => {
+          const id = e.to.node === 'bank1' ? bank1 : e.to.node === 'bank2' ? bank2 : e.id;
+          return [id, { ...e, id }];
+        }),
+      );
+      const read = parseDocument(saved, catalog);
+      if (!read.ok) throw new Error(read.error);
+      const played = await render(read.doc);
+      for (const ch of [0, 1]) expect(difference(played[ch]!, reference[ch]!)).toBe(0);
+    }
   });
   it('the copy number inside a part used ×3 gives each copy its own pitch', async () => {
     const parted = applyIntents(
