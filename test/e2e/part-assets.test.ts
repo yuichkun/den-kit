@@ -1,12 +1,22 @@
 // A code part reads the work's files under assets/ with kit.asset, in the editor:
 // a text file (kept in the work as text, such as one a command in the workspace
 // wrote) and a stored asset (a dropped picture) both come back as URLs the part can
-// fetch. The pod is the test stand-in; the part's frame and the message protocol are
-// the real ones.
+// fetch. A part that needs neither still builds if the picture loses its contents.
+// The pod is the test stand-in; the part's frame and the message protocol are the real ones.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Frame, Page } from 'playwright';
-import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
+import { catalog } from '../../src/sound/blocks/index.ts';
+import { readWorkFile } from '../../src/work/work-file.ts';
+import {
+  openKit,
+  reloadKit,
+  savedRecord,
+  startAudio,
+  startHarness,
+  waitCompiled,
+  type Harness,
+} from './harness.ts';
 
 const NOTES = '{"title":"Dawn","steps":[1,2,3]}\n';
 const LOGO =
@@ -62,6 +72,74 @@ before(async () => {
 after(async () => {
   await h?.close();
 });
+
+it(
+  'shows and exports a saved code part edit after an unrelated picture has lost its contents',
+  { timeout: 300000 },
+  async t => {
+    const { page, errors } = await openKit(h, { clearStorage: false });
+    t.after(() => page.close());
+    await waitCompiled(page);
+    const source = `import { part } from '../kit';
+export default part({ mount(root) { root.textContent = 'Low pass'; } });`;
+    const hash = await page.evaluate(
+      async ({ source, logo }) => {
+        const { templateFiles } = await import('/src/workspace/template.ts' as string);
+        const k = window.__kit;
+        const rect = { x: 20, y: 20, w: 200, h: 60 };
+        const added = k.commit([
+          { op: 'setProjectFiles', files: { ...templateFiles(), 'src/parts/label.ts': source } },
+          {
+            op: 'addElement',
+            element: { id: 'label1', kind: 'code', part: 'label', rect, props: {} },
+          },
+        ]);
+        if (!added.ok) throw new Error(added.error.message);
+        const image = new File([logo], 'logo.svg', { type: 'image/svg+xml' });
+        return (await k.addAssetFile(image))?.hash;
+      },
+      { source, logo: LOGO },
+    );
+    assert.ok(hash);
+    const label = page.frameLocator('[data-element=label1] iframe');
+    await page.getByTestId('view-ui').click();
+    await label.getByText('Low pass', { exact: true }).waitFor({ timeout: 120000 });
+
+    await savedRecord(page, 'den-kit:editor:work', 'assets/logo.svg');
+    await page.evaluate(hash => window.__kit.host!.storage.removeContent(hash), hash);
+    await reloadKit(page);
+    await startAudio(page);
+    await waitCompiled(page);
+    await page.getByTestId('view-code').click();
+    await page.getByTestId('pod-start').click();
+    await page.getByTestId('pod-state').filter({ hasText: 'Ready' }).waitFor({ timeout: 120000 });
+    await page.click('[data-file="src/parts/label.ts"]');
+    const editor = page.getByTestId('file-text');
+    await editor.fill(source.replace('Low pass', 'High pass'));
+    await editor.press('Control+s');
+    await page.getByTestId('view-ui').click();
+    await label.getByText('High pass', { exact: true }).waitFor({ timeout: 45000 });
+
+    const { bytes, messages } = await page.evaluate(async () => {
+      const k = window.__kit;
+      const last = k.toasts.value.at(-1)?.id ?? 0;
+      const bytes = await k.exportWork();
+      return { bytes, messages: k.toasts.value.filter(t => t.id > last).map(t => t.text) };
+    });
+    assert.deepEqual(messages, [
+      'The work file leaves out assets/logo.svg, whose contents are missing.',
+    ]);
+    const file = await readWorkFile(bytes, catalog);
+    assert.ok(file.ok);
+    assert.ok(file.build['parts/index.html']);
+    assert.ok(
+      Object.entries(file.build).some(
+        ([path, data]) => path.startsWith('parts/') && Buffer.from(data).includes('High pass'),
+      ),
+    );
+    assert.deepEqual(errors, []);
+  },
+);
 
 describe("a code part reads the work's assets", () => {
   it(
