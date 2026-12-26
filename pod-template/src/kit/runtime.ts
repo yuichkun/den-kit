@@ -3,7 +3,7 @@
 // &host=<its origin>, and they talk with postMessage only:
 //   page → den-kit: hello (the part's settings), ready, set / end (moves), error,
 //                   log, picture (a PNG of the part), asset? (a file by path), durations, key
-//                   (keys the part does not use), missing (no such part)
+//                   (unused key presses and releases), missing (no such part)
 //   den-kit → page: init, props, controls, frame (sound + values), look, size, pixelRatio,
 //                   mode, picture? (asks for one), asset (a URL or bytes), assets (file changes), duration
 import type { AssetInfo, Audio, ControlValue, Kit, Part, PropSpecs, PropValues } from './index';
@@ -72,28 +72,43 @@ for (const level of ['error', 'warn', 'log', 'info'] as const) {
     post({ type: 'log', level, text: args.map(text).join(' ').slice(0, 2000) });
   };
 }
-// Keys the part does not use go on to den-kit (undo, the computer keyboard's notes, Space…), so clicking a
-// part does not take the keyboard away. A part that uses a key calls preventDefault() on it.
+// A part takes a key with preventDefault() on keydown. Capture releases even when a control
+// takes them: the press may have started a note outside the part. Keep typing in fields local.
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+const typed = new Set<string>();
+window.addEventListener(
+  'keydown',
+  e => {
+    if (e.repeat) return;
+    if (typing(e.target)) typed.add(e.code);
+    else typed.delete(e.code);
+  },
+  true,
+);
+window.addEventListener('blur', () => typed.clear());
 for (const kind of ['keydown', 'keyup'] as const) {
-  window.addEventListener(kind, e => {
-    if (typing(e.target)) return;
-    setTimeout(() => {
-      if (!e.defaultPrevented)
-        post({
-          type: 'key',
-          kind,
-          key: e.key,
-          code: e.code,
-          meta: e.metaKey,
-          ctrl: e.ctrlKey,
-          shift: e.shiftKey,
-          alt: e.altKey,
-          repeat: e.repeat,
-        });
-    });
-  });
+  window.addEventListener(
+    kind,
+    e => {
+      if (kind === 'keydown' ? typing(e.target) : typed.delete(e.code)) return;
+      setTimeout(() => {
+        if (kind === 'keyup' || !e.defaultPrevented)
+          post({
+            type: 'key',
+            kind,
+            key: e.key,
+            code: e.code,
+            meta: e.metaKey,
+            ctrl: e.ctrlKey,
+            shift: e.shiftKey,
+            alt: e.altKey,
+            repeat: e.repeat,
+          });
+      });
+    },
+    kind === 'keyup',
+  );
 }
 
 // A WebGL canvas keeps its picture between frames, so den-kit can take a picture of it.
