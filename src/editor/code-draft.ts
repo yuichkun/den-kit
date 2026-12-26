@@ -9,8 +9,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 export type DraftAsk = 'close' | 'template';
 
 export function useCodeDraft<D>(o: {
-  /** The draft the work holds now, as the editor would show it. */
-  saved: () => D;
+  /** What the work holds, absent while the edited object is gone. */
+  saved: () => D | undefined;
   /** The draft as typed. */
   draft: () => D;
   /** Show a draft in the editor. */
@@ -20,26 +20,49 @@ export function useCodeDraft<D>(o: {
   /** Close the editor. */
   close: () => void;
 }) {
-  const savedKey = computed(() => o.key(o.saved()));
+  const saved = computed(o.saved);
+  const savedKey = computed(() => (saved.value === undefined ? undefined : o.key(saved.value)));
   const draftKey = computed(() => o.key(o.draft()));
   /** The work's draft the typing started from. */
   const base = ref(savedKey.value);
   const typed = computed(() => draftKey.value !== base.value);
-  watch(savedKey, now => {
-    if (now === draftKey.value || !typed.value) {
-      if (now !== draftKey.value) o.load(o.saved());
-      base.value = now;
-    }
-  });
   /** The work changed under typed code. */
   const changed = computed(() => savedKey.value !== base.value);
   /** Typed code that is not in the work. */
   const unapplied = computed(() => draftKey.value !== savedKey.value);
   const ask: Ref<DraftAsk | null> = ref(null);
+  watch(savedKey, (now, before) => {
+    if (now === undefined) {
+      // Only a clean editor can leave with its target. Keep the base for undo and redo.
+      if (before === draftKey.value) o.close();
+      else if (ask.value === 'template') ask.value = null;
+    } else if (now === draftKey.value || (before !== undefined && !typed.value)) {
+      reload();
+    }
+  });
+
+  /** The code stays available to copy, and can be applied again if its target returns. */
+  function missingNotice(kind: 'codebox' | 'canvas') {
+    return ask.value === 'close'
+      ? {
+          text: `Discard your changes to this ${kind}?`,
+          focus: true,
+          actions: [
+            { id: 'keep', label: 'Keep editing', run: () => (ask.value = null) },
+            { id: 'discard', label: 'Discard', run: o.close },
+          ],
+        }
+      : {
+          text: `This ${kind} is no longer in the current work. Copy your changes before closing.`,
+          focus: false,
+          actions: [],
+        };
+  }
 
   /** Show the work's code, dropping the typing. */
   function reload() {
-    o.load(o.saved());
+    if (saved.value === undefined) return;
+    if (savedKey.value !== draftKey.value) o.load(saved.value);
     base.value = savedKey.value;
   }
   /** Mark the draft as applied: call after the commit. */
@@ -61,5 +84,5 @@ export function useCodeDraft<D>(o: {
   onMounted(() => window.addEventListener('keydown', esc, true));
   onBeforeUnmount(() => window.removeEventListener('keydown', esc, true));
 
-  return { changed, unapplied, ask, reload, applied, requestClose };
+  return { changed, unapplied, ask, reload, applied, requestClose, missingNotice };
 }

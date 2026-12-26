@@ -87,8 +87,11 @@ const focusMode = ref(false);
 watchEffect(() => {
   props.session.screenFocus.value = view.value === 'ui' && uiEdit.value;
 });
-const editing = ref<string | null>(null);
-const editingCanvas = ref<string | null>(null);
+type CodeEditor = { kind: 'codebox' | 'canvas'; id: string };
+const editing = ref<CodeEditor | null>(null);
+function edit(kind: CodeEditor['kind'], id: string) {
+  if (!editing.value) editing.value = { kind, id };
+}
 const uiView = ref<InstanceType<typeof UIView> | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const menu = ref(false);
@@ -512,8 +515,6 @@ function keys(e: KeyboardEvent) {
     e.preventDefault();
     session.redo();
   } else if (e.key === 'Escape' && !e.defaultPrevented) {
-    editing.value = null;
-    editingCanvas.value = null;
     menu.value = false;
     if (focusMode.value) void setFocus(false);
   }
@@ -863,11 +864,11 @@ const covered = computed(() => starting.value || session.engineState.value !== '
               <PluginInspector
                 v-if="view === 'ui' && uiEdit"
                 @preview-color="previewColor = $event"
-                @edit-canvas="id => (editingCanvas = id)"
+                @edit-canvas="id => edit('canvas', id)"
                 @action="name => uiView?.action(name)"
                 @open-code="openCode"
               />
-              <Inspector v-else @edit-code="id => (editing = id)" />
+              <Inspector v-else @edit-code="id => edit('codebox', id)" />
             </Sidebar>
             <div
               v-if="panelShown && canToggleInspector"
@@ -884,7 +885,7 @@ const covered = computed(() => starting.value || session.engineState.value !== '
           >
             <SoundView
               v-if="view === 'sound'"
-              @edit-code="id => (editing = id)"
+              @edit-code="id => edit('codebox', id)"
               @module-click="onModuleClick"
             />
             <CodeView v-else-if="view === 'code'" ref="codeView" :open="codeFile" />
@@ -899,7 +900,7 @@ const covered = computed(() => starting.value || session.engineState.value !== '
               @update:edit="setEdit"
               :preview-color="previewColor"
               @fullscreen="setFocus(!focusMode)"
-              @edit-canvas="id => (editingCanvas = id)"
+              @edit-canvas="id => edit('canvas', id)"
             />
             <div
               v-if="banner.length"
@@ -945,11 +946,7 @@ const covered = computed(() => starting.value || session.engineState.value !== '
         />
       </div>
     </div>
-    <CodeboxEditor
-      v-if="editing && session.doc.value.nodes[editing]"
-      :id="editing"
-      @close="editing = null"
-    />
+    <CodeboxEditor v-if="editing?.kind === 'codebox'" :id="editing.id" @close="editing = null" />
     <ShareDialog
       v-if="shareOpen && hostAccount && account"
       :account="hostAccount"
@@ -973,11 +970,7 @@ const covered = computed(() => starting.value || session.engineState.value !== '
       :section="settingsSection"
       @close="settingsOpen = false"
     />
-    <CanvasEditor
-      v-if="editingCanvas && session.doc.value.ui.elements[editingCanvas]"
-      :id="editingCanvas"
-      @close="editingCanvas = null"
-    />
+    <CanvasEditor v-if="editing?.kind === 'canvas'" :id="editing.id" @close="editing = null" />
     <DataConsent v-if="asking && data" :data="data" @unkept="answerUnkept" />
     <OpenDialog
       v-if="replacing"

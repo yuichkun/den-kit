@@ -3,6 +3,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
+import type { CommitOptions } from '../../src/work/history.ts';
 import { openKit, startHarness, waitCompiled, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -20,24 +21,27 @@ const mk = (expr: string) =>
 const notice = '[data-testid=code-notice]';
 const action = (name: string) => `${notice} button[data-action=${name}]`;
 
-async function openCodebox() {
+async function openCodebox(options: CommitOptions = {}) {
   const { page, errors } = await openKit(h);
   await waitCompiled(page);
   await kit(
     page,
-    (k, code) =>
-      k.commit([
-        {
-          op: 'addNode',
-          node: {
-            id: 'box1',
-            type: 'kit.codebox',
-            pos: { x: 0, y: 600 },
-            code,
+    (k, { code, options }) =>
+      k.commit(
+        [
+          {
+            op: 'addNode',
+            node: {
+              id: 'box1',
+              type: 'kit.codebox',
+              pos: { x: 0, y: 600 },
+              code,
+            },
           },
-        },
-      ]),
-    mk('i.in.mul(0.5)'),
+        ],
+        options,
+      ),
+    { code: mk('i.in.mul(0.5)'), options },
   );
   await page.waitForTimeout(300);
   await page.locator('.vue-flow__node[data-id="box1"] button.code').click();
@@ -149,6 +153,193 @@ describe('code editors and changes to the work', () => {
     assert.equal(await canvasCode(page), 'export default (ctx, f) => { /* ai */ };\n');
     await page.click(action('overwrite'));
     assert.equal(await canvasCode(page), 'export default (ctx, f) => { /* mine */ };\n');
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
+describe('when the object being edited leaves the work', () => {
+  for (const [kind, open, read] of [
+    ['codebox', openCodebox, docCode],
+    ['canvas', openCanvas, canvasCode],
+  ] as const) {
+    it(`${kind}: undo keeps the draft, redo lets it apply to the restored object`, async () => {
+      const { page, source, errors } = await open();
+      const editor = page.getByTestId(`${kind}-editor`);
+      const edit = `${await source.inputValue()}\n// in progress`;
+      await source.fill(edit);
+      if (kind === 'codebox') await editor.getByRole('button', { name: '+ input' }).click();
+      else await editor.locator('header').click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press('ControlOrMeta+z');
+      assert.match(await editor.getByRole('alert').innerText(), /no longer in the current work/);
+      assert.equal(await source.inputValue(), edit);
+      assert.ok(await editor.locator('header button.primary').isDisabled());
+      assert.ok(await editor.getByRole('button', { name: 'Template' }).isDisabled());
+      await source.press('ControlOrMeta+Enter');
+      await source.press('Escape');
+      assert.equal(await page.locator(action('apply')).count(), 0);
+      await page.click(action('keep'));
+      await editor.locator('header').click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press('ControlOrMeta+Shift+z');
+      assert.equal(await page.locator(notice).count(), 0);
+      assert.equal(await source.inputValue(), edit);
+      if (kind === 'codebox') assert.equal(await editor.locator('.port').count(), 3);
+      await source.press('ControlOrMeta+Enter');
+      assert.equal(await read(page), edit);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  }
+
+  it('a port rename still carries its cable after undoing removal of the codebox', async () => {
+    const { page, errors } = await openCodebox();
+    const editor = page.getByTestId('codebox-editor');
+    await kit(page, k =>
+      k.commit([
+        { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'in' } },
+      ]),
+    );
+    await editor.locator('.port input').first().fill('audio');
+    await kit(page, k =>
+      k.commit([{ op: 'removeNode', id: 'box1' }], { author: { kind: 'ai-llm', take: 'remove' } }),
+    );
+    assert.ok(await editor.getByRole('alert').isVisible());
+    await editor.locator('header').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('ControlOrMeta+z');
+    await editor.locator('header button.primary').click();
+    assert.equal(
+      await kit(
+        page,
+        k => Object.values<any>(k.doc.value.edges).find(e => e.to.node === 'box1')?.to.port,
+      ),
+      'audio',
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a different work with the same canvas id cannot run or receive the draft', async () => {
+    const { page, source, errors } = await openCanvas();
+    const saved = await canvasCode(page);
+    const settings = page.getByTestId('canvas-editor').locator('aside textarea');
+    await settings.fill('{"speed":2}');
+    await kit(page, k => k.replace({ ...k.doc.value, name: 'Copy' }, 'Open'));
+    assert.ok(await page.locator(notice).isVisible());
+    assert.equal(await page.locator('[data-testid=canvas-editor] .preview canvas').count(), 0);
+    assert.equal(await settings.inputValue(), '{"speed":2}');
+    await source.fill('// another edit');
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await canvasCode(page), saved);
+    await source.press('Escape');
+    await page.click(action('discard'));
+    assert.equal(await page.getByTestId('canvas-editor').count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('closes a clean editor without asking when its codebox goes away', async () => {
+    const { page, errors } = await openCodebox();
+    await kit(page, k => k.commit([{ op: 'removeNode', id: 'box1' }]));
+    assert.equal(await page.getByTestId('codebox-editor').count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  async function replaceCodebox(page: Page, code: string) {
+    assert.equal(
+      await kit(
+        page,
+        (k, code) =>
+          k.commit(
+            [
+              { op: 'removeNode', id: 'box1' },
+              {
+                op: 'addNode',
+                node: { id: 'box1', type: 'kit.codebox', pos: { x: 0, y: 600 }, code },
+              },
+            ],
+            { author: { kind: 'ai-llm', take: 'replace' } },
+          ).ok,
+        code,
+      ),
+      true,
+    );
+  }
+
+  it('only the original codebox can take the draft when the same id and code are reused', async () => {
+    const { page, source, errors } = await openCodebox();
+    const saved = await docCode(page);
+    const edit = mk('i.in.mul(3)');
+    await source.fill(edit);
+    await replaceCodebox(page, saved);
+    assert.ok(await page.locator(notice).isVisible());
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await docCode(page), saved);
+    await kit(page, k => k.undo());
+    assert.equal(await page.locator(notice).count(), 0);
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await docCode(page), edit);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('keeps the draft off a replacement when the original AI request continues', async () => {
+    const request = { author: { kind: 'ai-llm', take: 'create' }, group: 'create' } as const;
+    const { page, source, errors } = await openCodebox(request);
+    const saved = await docCode(page);
+    await source.fill(mk('i.in.mul(3)'));
+    await replaceCodebox(page, saved);
+    assert.ok(await page.locator(notice).isVisible());
+    // The first request moves to the top of Undo, but its add predates the replacement.
+    await kit(
+      page,
+      (k, options) => k.commit([{ op: 'move', node: 'box1', pos: { x: 50, y: 600 } }], options),
+      request,
+    );
+    assert.equal(await kit(page, k => k.history.peek().group), request.group);
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await docCode(page), saved);
+    assert.ok(await page.locator(notice).isVisible());
+    // The replacement leaves a full stack before the older add.
+    await kit(page, k => {
+      k.history.limit = 2;
+      k.commit([{ op: 'move', node: 'box1', pos: { x: 60, y: 600 } }]);
+    });
+    assert.ok(await page.locator(notice).isVisible());
+    await kit(page, k => k.commit([{ op: 'move', node: 'box1', pos: { x: 70, y: 600 } }]));
+    assert.ok(await page.locator(notice).isVisible());
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('keeps the original and its replacement apart when their adds leave the undo stack', async () => {
+    const { page, source, errors } = await openCodebox();
+    const saved = await docCode(page);
+    await source.fill(mk('i.in.mul(3)'));
+    // Fill the undo stack with two edits instead of hundreds.
+    await kit(page, k => {
+      k.history.limit = 2;
+    });
+    const move = (x: number) =>
+      kit(
+        page,
+        (k, x) => {
+          k.commit([{ op: 'setName', name: 'At ' + x }]);
+          k.commit([{ op: 'move', node: 'box1', pos: { x, y: 600 } }]);
+        },
+        x,
+      );
+    await move(20);
+    assert.equal(await page.locator(notice).count(), 0);
+    await replaceCodebox(page, saved);
+    assert.ok(await page.locator(notice).isVisible());
+    await kit(page, k => k.undo());
+    assert.equal(await page.locator(notice).count(), 0);
+    await kit(page, k => k.redo());
+    await move(40);
+    assert.ok(await page.locator(notice).isVisible());
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await docCode(page), saved);
     assert.deepEqual(errors, []);
     await page.close();
   });
