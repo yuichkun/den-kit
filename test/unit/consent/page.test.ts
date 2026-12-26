@@ -406,6 +406,107 @@ describe('with an account', () => {
   for (const kind of ['usage', 'crashes'] as const) {
     const on = { ...no, [kind]: true };
 
+    for (const cause of ['another sign-in', 'a write conflict'] as const)
+      it(`suspends account-only ${kind} during and after a failed recheck following ${cause}`, async () => {
+        const { open, api, time } = device();
+        const page = open();
+        await page.consent.set(no);
+        api.state.signedIn = true;
+        api.state.consent = answer(true, true);
+        await page.account.state();
+        await settle();
+        const run = await page.consent.run();
+        expect(run).not.toBeNull();
+        expect(page.crashes.at(-1)).toBe(true);
+        let reply: ReturnType<typeof hold>;
+        if (cause === 'another sign-in') {
+          api.state.scope = 'b'.repeat(64);
+          reply = hold(api, 'GET');
+          await page.account.state();
+        } else {
+          const conflict = hold(api, 'PUT');
+          await page.consent.set(on);
+          await settle();
+          reply = hold(api, 'GET');
+          api.state.updatedAt++;
+          conflict(409, {});
+        }
+        const suspended = async () => {
+          await settle();
+          expect(await page.consent.state()).toMatchObject({
+            checking: true,
+            usage: null,
+            crashes: false,
+          });
+          expect(await page.consent.run()).toBeNull();
+          expect(page.crashes.at(-1)).toBe(false);
+          page.consent.record(run!.id, record(0));
+          await page.flush(1_000);
+          expect(api.batches()).toEqual([]);
+        };
+        await suspended();
+        reply(503, {});
+        await suspended();
+        api.state.consent = on;
+        await time.advance(WAIT.retryMs);
+        expect(await page.consent.state()).not.toHaveProperty('checking');
+        expect(!!(await page.consent.run())).toBe(on.usage);
+        expect(page.crashes.at(-1)).toBe(on.crashes);
+      });
+
+    it(`applies a local-only ${kind} no to the account without enabling it, even across a retry`, async () => {
+      const { open, api, time } = legacy('unsent', no);
+      api.state.signedIn = true;
+      api.state.consent = on;
+      const first = open();
+      await first.consent.state();
+      await settle();
+      await first.consent.told();
+      const page = open();
+      await page.consent.state();
+      await settle();
+      expect(await page.consent.state()).toMatchObject({ localOff: [kind] });
+      expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+      const reply = hold(api, 'PUT');
+      await page.consent.applyLocalOff!();
+      await settle();
+      reply(503, {});
+      await settle();
+      expect(await page.consent.state()).toMatchObject({ localOff: [kind], pending: true });
+      expect(await page.consent.run()).toBeNull();
+      await expect(page.consent.applyLocalOff!()).rejects.toThrow();
+      await time.advance(WAIT.retryMs);
+      expect(api.to('/v1/consent', 'PUT').map(request => request.body.consent)).toEqual([no, no]);
+      expect(api.state.consent).toEqual(no);
+      expect(await page.consent.state()).toEqual({
+        is: 'answered',
+        of: 'account',
+        usage: null,
+        crashes: false,
+        untold: [],
+      });
+      expect(page.crashes).toEqual([false]);
+      expect(api.batches()).toEqual([]);
+    });
+
+    it(`leaves an unrelated local-only ${kind} opt-out local when editing the other switch`, async () => {
+      const { open, api } = legacy('unsent', no);
+      api.state.signedIn = true;
+      api.state.consent = answer(true, true);
+      const page = open();
+      await page.consent.state();
+      await settle();
+      await page.consent.told();
+      await page.consent.set({ ...yes, [kind]: false });
+      await settle();
+      expect(api.state.consent).toEqual(answer(true, true));
+      expect(await page.consent.state()).toMatchObject({ localOff: [kind] });
+      await page.consent.applyLocalOff!();
+      await settle();
+      expect(api.state.consent).toEqual({ ...answer(true, true), [kind]: false });
+      expect(await page.consent.state()).not.toHaveProperty('localOff');
+    });
+
     it(`keeps a legacy unsent ${kind} no locally until an explicit new choice`, async () => {
       const { open, api } = legacy('unsent', no);
       api.state.signedIn = true;
@@ -482,6 +583,80 @@ describe('with an account', () => {
       expect(next.crashes).toEqual([false]);
     });
   }
+
+  it('ignores an earlier successful read when the current account cannot be checked', async () => {
+    const { open, api } = device();
+    const page = open();
+    await page.consent.set(no);
+    api.state.signedIn = true;
+    const earlier = hold(api, 'GET');
+    await page.account.state();
+    await settle();
+    api.state.answer = () => api.json(503, {});
+    await page.account.state();
+    earlier(200, { consent: { ...yes, version: CONSENT_VERSION, updated_at: 1 } });
+    await settle();
+    expect(api.to('/v1/consent', 'GET')).toHaveLength(2);
+    expect(page.crashes).toEqual([false]);
+    expect(await page.consent.run()).toBeNull();
+  });
+
+  it('suspends account-only sending if neither identity nor consent can be checked', async () => {
+    const { open, api, time } = device();
+    const page = open();
+    await page.consent.set(no);
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    await page.account.state();
+    await settle();
+    const run = await page.consent.run();
+    expect(run).not.toBeNull();
+    page.consent.record(run!.id, record(0));
+    api.account.state = async () => {
+      throw new Error('Unavailable');
+    };
+    api.state.answer = () => api.json(503, {});
+    await expect(page.account.state()).rejects.toThrow('Unavailable');
+    await page.flush(1_000);
+    expect(api.batches()).toEqual([]);
+    expect(await page.consent.run()).toBeNull();
+    expect(page.crashes.at(-1)).toBe(false);
+    api.state.answer = null;
+    await time.advance(WAIT.retryMs);
+    expect(await page.consent.run()).not.toBeNull();
+    expect(page.crashes.at(-1)).toBe(true);
+  });
+
+  it('cannot apply a local restriction while checking or to an account that changed during the save', async () => {
+    const { open, storage, api } = legacy('unsent', no);
+    api.state.signedIn = true;
+    api.state.consent = answer(true, true);
+    const page = open();
+    await page.consent.state();
+    await settle();
+    const reply = hold(api, 'GET');
+    await page.account.state();
+    await settle();
+    await expect(page.consent.applyLocalOff!()).rejects.toThrow();
+    reply(200, { consent: { ...api.state.consent, updated_at: 1 } });
+    await settle();
+    const resume = pauseWrites(storage);
+    const saving = page.consent.applyLocalOff!();
+    await settle();
+    api.state.scope = 'b'.repeat(64);
+    await page.account.state();
+    await settle();
+    resume();
+    await saving;
+    await settle();
+    expect(api.to('/v1/consent', 'PUT')).toEqual([]);
+    expect(await page.consent.state()).toMatchObject({
+      unconfirmed: true,
+      localOff: ['usage', 'crashes'],
+    });
+    expect(await page.consent.run()).toBeNull();
+    expect(page.crashes).toEqual([false]);
+  });
 
   for (const delayed of [true, false])
     it(`waits for account permission before sending when the first read ${delayed ? 'is delayed' : 'fails'}`, async () => {
@@ -1209,7 +1384,8 @@ describe('with an account', () => {
     consent.record(before!.id, record(0));
     await account.signOut();
     await settle();
-    expect(changes.count).toBe(2);
+    // The pending choice, its confirmation, then the device answer at sign-out.
+    expect(changes.count).toBe(3);
     const after = await consent.run();
     expect(after).toMatchObject({ began: 'signout' });
     expect(after!.install).not.toBe(id(1));

@@ -59,7 +59,22 @@ export function dataConsent(consent: Consent) {
     busy: false,
     /** The last answer could not be kept. */
     failed: false,
-    set,
+    set: (choice: DataChoice) => save(() => consent.set(choice)),
+    get canApplyLocalOff(): boolean {
+      const state = this.state;
+      return (
+        state?.is === 'answered' &&
+        state.of === 'account' &&
+        !!state.localOff?.length &&
+        !state.checking &&
+        !state.pending &&
+        !!consent.applyLocalOff
+      );
+    },
+    applyLocalOff(): Promise<boolean> {
+      if (!view.canApplyLocalOff) return Promise.resolve(false);
+      return save(() => consent.applyLocalOff!());
+    },
     told,
     /** Stops following the host. */
     stop: consent.onChange(() => void read()),
@@ -79,12 +94,12 @@ export function dataConsent(consent: Consent) {
     }
   }
   /** A timeout leaves the answer unknown until the host confirms it. */
-  async function set(choice: DataChoice): Promise<boolean> {
+  async function save(write: () => Promise<void>): Promise<boolean> {
     if (view.busy) return false;
     view.busy = true;
     view.failed = false;
     try {
-      await withDeadline(90_000, () => consent.set(choice));
+      await withDeadline(90_000, write);
       await read();
       return !view.unread;
     } catch (error) {

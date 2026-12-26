@@ -17,6 +17,7 @@ import {
   DATA_KINDS,
   type Consent,
   type ConsentState,
+  type DataChoice,
   type DataKind,
   type UsageRun,
 } from '../src/host/consent.ts';
@@ -141,8 +142,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   const timeout = () => AbortSignal.timeout(WAIT.requestMs);
   const offers = (kind: DataKind) => kinds.includes(kind);
 
-  // Account-only permission lasts for this session, never across a restart.
-  // Until a scoped read succeeds, both the device and the saved answer must agree.
+  // On startup, on each sign-in observation and on a conflict, both the
+  // device and the saved answer must agree until a fresh scoped read succeeds.
   let confirmed = false;
   const crashesOn = (of: Kept) =>
     offers('crashes') && (confirmed ? allowsCrashes(of) : allowsCrashesAtStartup(of));
@@ -152,10 +153,14 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   /** What den-kit is told: the state, without what this host does not send. */
   const visible = (of: Kept): ConsentState => {
     const state = stateOf(of);
+    const localOff = of.heldOff?.filter(offers);
     return state.is === 'asking'
       ? state
       : {
           ...state,
+          ...(state.of === 'account' && localOff?.length && { localOff }),
+          ...(state.of === 'account' && !confirmed && { checking: true as const }),
+          ...(of.account?.is === 'unsent' && { pending: true as const }),
           usage: usageOn(of) ? state.usage : null,
           crashes: crashesOn(of),
           untold: state.untold.filter(kind => (kind === 'usage' ? usageOn(of) : crashesOn(of))),
@@ -187,6 +192,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   let unread = false;
   /** A reply for an earlier session is ignored. */
   let session = 0;
+  /** A sign-in observation or a conflict invalidates any read already in flight. */
+  let check = 0;
   /** Installs the receiver has deleted since den-kit opened. */
   const forgotten = new Set<string>();
   let clearing: Promise<void> = Promise.resolve();
@@ -229,7 +236,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
         clearing = clearing.then(() => sender.clear()).catch(() => undefined);
     }
     if (reported !== crashesOn(next)) parts.crashes?.(crashesOn(next));
-    void write(next);
+    if (next !== before) void write(next);
     const state = JSON.stringify(visible(next));
     if (state !== shown) {
       shown = state;
@@ -270,7 +277,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       uuid,
       later,
       fetch: (path, init) => base.fetch(path, init),
-      ours: install => kept.used.includes(install),
+      // A flush or pagehide can race the asynchronous clearing of the queue.
+      ours: install => usageOn(kept) && kept.used.includes(install),
       dropped: count => lose('dropped', count),
       refused: count => lose('invalid', count),
       stopped(off) {
@@ -289,16 +297,21 @@ export function pageConsent(parts: ConsentParts): PageConsent {
         } else lose('off', sender?.strip(off) ?? 0);
       },
       accountOff() {
-        unread = true;
+        recheck();
         tend();
       },
     });
 
-  /** The person is seen to be signed in. Their account's answer is read again each time: it may have changed elsewhere. */
+  function recheck(next = kept) {
+    check++;
+    unread = true;
+    void change(next, false);
+  }
+
+  /** A signed-in response can refer to a different account on the same page. */
   function seenIn() {
     if (!kept.account) session++;
-    unread = true;
-    void change(signedIn(kept));
+    recheck(signedIn(kept));
   }
 
   /** The person is seen to be signed out: there is no account whose answer is to be read. */
@@ -335,6 +348,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   /** A write only applies to the account and answer we read. */
   async function exchange(account: Account, given?: { answer: Answer; updatedAt: number | null }) {
     const asked = session;
+    const checking = check;
     if (given && !kept.accountScope) throw new Error('The account could not be confirmed.');
     const writeId = given ? crypto.randomUUID() : undefined;
     if (writeId) void change(attempting(kept, writeId));
@@ -355,9 +369,12 @@ export function pageConsent(parts: ConsentParts): PageConsent {
         : { signal: timeout() },
     );
     const body: unknown = response.ok ? await response.json() : null;
-    if (asked !== session) return;
+    if (asked !== session || checking !== check) return 'stale';
     if (response.status === 401) return seenOut();
-    if (given && response.status === 409) return 'changed';
+    if (given && response.status === 409) {
+      recheck();
+      return 'changed';
+    }
     const consent = isObject(body) ? body.consent : undefined;
     const answer = readAnswer(consent);
     const updatedAt = isObject(consent) ? consent.updated_at : undefined;
@@ -397,7 +414,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
         // A second device may have written between the read and the write. Read and merge
         // again immediately on a conflict. Repeated contention takes the usual retry delay.
         for (let attempt = 0; ; attempt++) {
-          await exchange(account);
+          if ((await exchange(account)) === 'stale') return;
           if (asked !== session || kept.account?.is !== 'unsent') return;
           if (attempt === 2) throw new Error('The account answer keeps changing.');
           if ((await exchange(account, kept.account)) !== 'changed' || asked !== session) return;
@@ -511,6 +528,40 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       })
       .catch(() => undefined);
 
+  /** Resolve a local-only choice against the confirmed answer at the instant
+   * saving starts. An account switch during storage follows the same guard as
+   * a switch edit. Applying local restrictions can only remove permissions. */
+  async function save(choice?: DataChoice) {
+    await loaded;
+    start();
+    let given: DataChoice;
+    if (choice) {
+      given = {
+        usage: choice.usage && offers('usage'),
+        crashes: choice.crashes && offers('crashes'),
+      };
+    } else {
+      if (!confirmed || !kept.accountScope || kept.account?.is !== 'read' || !kept.heldOff?.length)
+        throw new Error('Check the current account before applying these choices.');
+      given = { ...kept.account.answer };
+      for (const kind of kept.heldOff) given[kind] = false;
+    }
+    // The same install ID in the record that is written first and in the one that comes into force.
+    let install: string | null = null;
+    const once = { now, uuid: () => (install ??= uuid()) };
+    // The storage has the answer before anything follows from it. When the host cannot keep it, this
+    // rejects and the answer before stays in force.
+    const before = kept;
+    const savingIn = session;
+    await write(answered(before, given, once, before, !choice));
+    void change(
+      before.account && savingIn !== session
+        ? interrupted(kept, given, once)
+        : answered(kept, given, once, before, !choice),
+    );
+    tend(true);
+  }
+
   const consent: Consent = {
     kinds,
     receiver,
@@ -524,28 +575,8 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       if (!inForce(kept)) await Promise.race([firstLook(), sleep(WAIT.accountMs)]);
       return visible(kept);
     },
-    async set(choice) {
-      await loaded;
-      start();
-      const given = {
-        usage: choice.usage && offers('usage'),
-        crashes: choice.crashes && offers('crashes'),
-      };
-      // The same install ID in the record that is written first and in the one that comes into force.
-      let install: string | null = null;
-      const once = { now, uuid: () => (install ??= uuid()) };
-      // The storage has the answer before anything follows from it. When the host cannot keep it, this
-      // rejects and the answer before stays in force.
-      const before = kept;
-      const savingIn = session;
-      await write(answered(before, given, once));
-      void change(
-        before.account && savingIn !== session
-          ? interrupted(kept, given, once)
-          : answered(kept, given, once, before),
-      );
-      tend(true);
-    },
+    set: choice => save(choice),
+    applyLocalOff: () => save(),
     async told() {
       await loaded;
       await change(told(kept));
@@ -604,9 +635,18 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   const account: Account | Absent = base
     ? {
         async state() {
-          const state = await base.state();
-          seen(state.signedIn);
-          return state;
+          try {
+            const state = await base.state();
+            seen(state.signedIn);
+            return state;
+          } catch (error) {
+            // A failed identity check does not confirm the previous account either.
+            if (kept.account) {
+              recheck();
+              tend(true);
+            }
+            throw error;
+          }
         },
         signIn: returnTo => base.signIn(returnTo),
         async signOut() {

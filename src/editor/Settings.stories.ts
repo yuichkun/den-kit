@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from '@storybook/web-components-vite';
 import { h } from 'vue';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import type { AIAccess, AISettingsInfo, AISettingsControl, AccessInfo } from '../host/ai.ts';
-import type { AppBuild, Lifecycle } from '../host/index.ts';
+import type { AppBuild, ConsentState, Lifecycle } from '../host/index.ts';
 import Settings, { type SettingsSection } from './Settings.vue';
 import { accountSettings } from './account-settings.ts';
 import { dataConsent, type DataConsentView } from './data-consent.ts';
@@ -142,25 +142,25 @@ export const DownloadingUpdate: Story = {
   },
 };
 
-/**
- * A host that can send data, with the answer of `of`: usage data on and crash reports off. Usage
- * data goes to the account service, so the host has accounts.
- */
-const data = (of: 'device' | 'account') => (): DialogHost => ({
-  lifecycle: null,
-  build,
-  section: 'data',
-  account: accountOf(of === 'account'),
-  data: dataConsent(
-    storyConsent({
-      is: 'answered',
-      of,
-      usage: { install: STORY_INSTALL },
-      crashes: false,
-      untold: [],
-    }),
-  ),
-});
+/** Usage data goes to the account service, so the host has accounts. */
+const data =
+  (of: 'device' | 'account', settings: Partial<Extract<ConsentState, { is: 'answered' }>> = {}) =>
+  (): DialogHost => ({
+    lifecycle: null,
+    build,
+    section: 'data',
+    account: accountOf(of === 'account'),
+    data: dataConsent(
+      storyConsent({
+        is: 'answered',
+        of,
+        usage: { install: STORY_INSTALL },
+        crashes: false,
+        untold: [],
+        ...settings,
+      }),
+    ),
+  });
 /** What the person allowed, the ID their usage data carries and where to write about it. */
 export const Data: Story = {
   ...dialog(data('device')),
@@ -190,6 +190,66 @@ export const DataOfAccount: Story = {
   play: async ({ canvasElement }) => {
     const view = within(canvasElement);
     await expect(await view.findByTestId('settings-data-account')).toBeVisible();
+  },
+};
+
+/** Both switches are off here even though the account still allows both. */
+export const DataLocalOff: Story = {
+  ...dialog(data('account', { usage: null, localOff: ['usage', 'crashes'] })),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await expect(await view.findByTestId('settings-data-local')).toHaveTextContent(
+      'Your account still allows usage data and crash reports.',
+    );
+    for (const kind of ['usage', 'crashes']) {
+      await expect(view.getByTestId(`settings-data-local-${kind}`)).toBeVisible();
+      await expect(view.getByTestId(`settings-data-${kind}`)).not.toBeChecked();
+    }
+    await expect(view.queryByTestId('settings-data-account')).toBeNull();
+    await expect(view.getByRole('button', { name: 'Turn off for my account' })).toBeEnabled();
+  },
+};
+
+/** Applying the one local opt-out leaves the other switch and its install ID alone. */
+export const ApplyLocalOff: Story = {
+  ...dialog(data('account', { localOff: ['crashes'] })),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    const apply = await view.findByTestId('settings-data-apply-local-off');
+    await expect(view.queryByTestId('settings-data-local-usage')).toBeNull();
+    await expect(view.getByTestId('settings-data-local-crashes')).toBeVisible();
+    await userEvent.click(apply);
+    await expect(await view.findByTestId('settings-data-account')).toBeVisible();
+    await expect(view.queryByTestId('settings-data-local')).toBeNull();
+    await expect(view.getByTestId('settings-data-crashes')).not.toBeChecked();
+    await expect(view.getByTestId('settings-data-usage')).toBeChecked();
+    await expect(view.getByTestId('settings-install-id')).toHaveTextContent(STORY_INSTALL);
+  },
+};
+
+/** The account has not yet confirmed what it allows. */
+export const DataChecking: Story = {
+  ...dialog(data('account', { usage: null, checking: true, localOff: ['usage'] })),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await expect(await view.findByTestId('settings-data-checking')).toBeVisible();
+    await expect(view.getByTestId('settings-data-local-usage')).toBeVisible();
+    await expect(view.queryByTestId('settings-data-account')).toBeNull();
+    await expect(view.queryByTestId('settings-data-apply-local-off')).toBeNull();
+    await expect(view.getByTestId('settings-data-usage')).toBeEnabled();
+  },
+};
+
+/** The switches show what the device can send while an account change waits. */
+export const DataPending: Story = {
+  ...dialog(data('account', { pending: true, localOff: ['crashes'] })),
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement);
+    await expect(await view.findByTestId('settings-data-pending')).toBeVisible();
+    await expect(view.getByTestId('settings-data-local-crashes')).toBeVisible();
+    await expect(view.queryByTestId('settings-data-account')).toBeNull();
+    await expect(view.queryByTestId('settings-data-apply-local-off')).toBeNull();
+    await expect(view.getByTestId('settings-data-crashes')).toBeEnabled();
   },
 };
 

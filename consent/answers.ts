@@ -298,7 +298,13 @@ const forgetSent = (kept: Kept): Kept =>
  * account's answer; a change in Settings then leaves the device's own answer as it is, except that what the
  * person turns off is off there too. Turning usage data off has everything this device sent deleted.
  */
-export function answered(kept: Kept, choice: DataChoice, env: Env, before = kept): Kept {
+export function answered(
+  kept: Kept,
+  choice: DataChoice,
+  env: Env,
+  before = kept,
+  applyLocalOff = false,
+): Kept {
   const basis = before.account;
   const previous = inForce(before);
   let given: Answer = { usage: choice.usage, crashes: choice.crashes, version: CONSENT_VERSION };
@@ -324,16 +330,25 @@ export function answered(kept: Kept, choice: DataChoice, env: Env, before = kept
   // A choice made against the account can only turn things off on this device, even if
   // the session ended before the save finished. Never copy an account yes to the device.
   const device = previous?.of === 'account' ? keepOff(kept.device, given) : given;
+  const heldOff = kept.heldOff?.filter(kind => !given[kind]);
+  // Editing the other switch does not apply a local-only restriction to the
+  // account. In particular that must not delete usage data on other devices.
+  if (!applyLocalOff && basis && basis.is !== 'unknown' && current && current.is !== 'unknown')
+    for (const kind of heldOff ?? [])
+      if (basis.answer[kind] && current.answer[kind]) given[kind] = true;
   const turnedOff = DATA_KINDS.filter(
     kind =>
       !choice[kind] &&
-      (previous?.answer[kind] || (current?.is === 'unsent' && current.turnedOff?.includes(kind))),
+      !given[kind] &&
+      (previous?.answer[kind] ||
+        before.heldOff?.includes(kind) ||
+        (current?.is === 'unsent' && current.turnedOff?.includes(kind))),
   );
   const next = settle(
     {
       ...kept,
       device,
-      heldOff: undefined,
+      heldOff: heldOff?.length ? heldOff : undefined,
       account: kept.account && {
         is: 'unsent',
         answer: given,
@@ -479,7 +494,8 @@ export function accountHas(kept: Kept, answer: Answer, updatedAt: number): Kept 
     ...(kept.account.fromDevice && { fromDevice: true }),
     ...(is === 'unsent' && kept.account.turnedOff && { turnedOff: kept.account.turnedOff }),
   };
-  return { ...kept, account };
+  const heldOff = kept.heldOff?.filter(kind => answer[kind]);
+  return { ...kept, account, heldOff: heldOff?.length ? heldOff : undefined };
 }
 
 /**

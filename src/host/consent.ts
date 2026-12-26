@@ -25,10 +25,16 @@ type ConsentAnswer =
   | {
       is: 'answered';
       /**
-       * Whose answer it is: while the person is signed in, their account's, which is the same wherever they
-       * sign in; otherwise the one given on this device.
+       * Whose answer the switches start from. A local restriction or a check still
+       * in progress can leave the device sending less than the account allows.
        */
       of: 'device' | 'account';
+      /** Opt-outs held only on this device, awaiting a choice about the current account. */
+      localOff?: readonly DataKind[];
+      /** The account's answer has not been confirmed for the current session. */
+      checking?: true;
+      /** An edit awaiting confirmation from the service. */
+      pending?: true;
       /**
        * Usage data is on: the random ID that the records from this device carry, which the person quotes to
        * ask for their data. Null when it is off.
@@ -83,6 +89,8 @@ export interface Consent {
    * answer before stays in force.
    */
   set(choice: DataChoice): Promise<void>;
+  /** Apply local opt-outs to the confirmed account, without enabling any kind. */
+  applyLocalOff?(): Promise<void>;
   /** The person has seen the notices about an unconfirmed change or what the account turned on. */
   told(): Promise<void>;
   /** The state changed: by `set` or `told`, by signing in or out, or because the account's answer changed elsewhere. */
