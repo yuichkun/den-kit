@@ -13,6 +13,7 @@ import {
   type ConfigDef,
 } from './catalog.ts';
 import { checkBindings, controlFamily, controlTarget, type ControlType } from './bindings.ts';
+import { changedPortIds } from './changes.ts';
 import { createsCycle } from './scope.ts';
 import { OpError, fail } from './op-error.ts';
 import { CODEBOX_TEMPLATE } from './codebox-template.ts';
@@ -298,6 +299,8 @@ export type ResolvedOp =
       key: string;
       from: ConfigValue | undefined;
       to: ConfigValue | undefined;
+      /** Inputs whose availability depends on this setting. */
+      changedInputs?: PortId[];
     }
   | { op: 'setField'; node: NodeId; field: Field; from: unknown; to: unknown }
   | { op: 'setDoc'; field: 'name' | 'theme'; from: string; to: string }
@@ -610,7 +613,7 @@ export function invertAll(ops: readonly ResolvedOp[]): ResolvedOp[] {
   return [...ops].reverse().map(invert);
 }
 
-/** Replay resolved ops (undo/redo). With a catalog, derive part interfaces from the resulting work. */
+/** Replay resolved ops (undo/redo). A partial undo can leave a different set of layers on the plugin. */
 export function applyResolvedOps(
   base: PatchDocument,
   ops: readonly ResolvedOp[],
@@ -626,6 +629,18 @@ export function applyResolvedOps(
     ops.findLastIndex(op => op.op === 'addNode'),
   );
   if (catalog && Object.keys(doc.parts).length) refreshInterfaces(doc, catalog);
+  if (
+    catalog &&
+    ops.some(
+      o =>
+        (o.op === 'setUi' && o.field === 'order') ||
+        o.op === 'addElement' ||
+        o.op === 'removeElement' ||
+        (o.op === 'setField' && o.field === 'panel') ||
+        ((o.op === 'addNode' || o.op === 'removeNode') && o.node.panel),
+    )
+  )
+    doc.ui.order = stackOrder(doc.ui, placedWidgets(doc, catalog));
   doc.revision = base.revision + 1;
   return doc;
 }
@@ -1017,13 +1032,21 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]): void {
       const to = intent.value ?? undefined;
       checkAssetConfig(draft, c, to);
       if (node.config[c.id] === to) return;
-      draft.apply({
+      const edit: ResolvedOp = {
         op: 'setConfig',
         node: node.id,
         key: c.id,
         from: node.config[c.id],
         to,
-      });
+      };
+      draft.apply(edit);
+      if (typeof def.inputs === 'function') {
+        const changed = changedPortIds(
+          catalog.inputs(node),
+          catalog.inputs(draft.doc.nodes[node.id]!),
+        );
+        if (changed.length) edit.changedInputs = changed;
+      }
       if (!node.binding) pruneAfterPortChange(draft, node.id);
       return;
     }
@@ -1210,6 +1233,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]): void {
       if (catalog.get(node!.type).kind !== 'widget')
         fail('not-widget', `${node!.id} is not a UI widget; only widgets appear on the plugin.`);
       if (JSON.stringify(node!.panel) === JSON.stringify(rect)) return;
+      if (!node!.panel) enterStack(draft, node!.id);
       draft.apply({ op: 'setField', node: node!.id, field: 'panel', from: node!.panel, to: rect });
       return;
     }
@@ -1661,12 +1685,15 @@ function withoutMembers(groups: PluginUi['groups'], ids: readonly string[]): Plu
 /** Something leaves the plugin: out of the stacking order and its group. */
 function leaveStack(draft: Draft, ids: readonly string[]) {
   const ui = draft.doc.ui;
-  if (ui.order.some(id => ids.includes(id)))
+  // Unlisted layers are drawn on top in document order. Record their slots
+  // before removing one, since restoring it appends it to the document.
+  const order = stackIds(draft);
+  if (order.some(id => ids.includes(id)))
     draft.apply({
       op: 'setUi',
       field: 'order',
-      from: ui.order,
-      to: ui.order.filter(id => !ids.includes(id)),
+      from: order,
+      to: order.filter(id => !ids.includes(id)),
     });
   if (Object.values(ui.groups).some(m => m.some(id => ids.includes(id))))
     draft.apply({
@@ -1960,7 +1987,7 @@ export function droppedCables(
   );
 }
 
-/** After ports may have changed (config/codebox), drop cables to vanished ports and fill new value defaults. */
+/** Drop cables to vanished ports, forget removed Codebox inputs and fill new value defaults. */
 function pruneAfterPortChange(draft: Draft, id: NodeId) {
   const node = draft.doc.nodes[id]!;
   const inputs = draft.catalog.inputs(node),
@@ -1972,6 +1999,10 @@ function pruneAfterPortChange(draft: Draft, id: NodeId) {
     )
       draft.apply({ op: 'removeEdge', edge });
   }
+  if (node.ports)
+    for (const [port, from] of Object.entries(node.values))
+      if (!inputs.some(p => p.id === port))
+        draft.apply({ op: 'setValue', node: id, port, from, to: undefined });
   for (const port of inputs)
     if (port.role !== 'audio' && !Object.hasOwn(node.values, port.id))
       draft.apply({

@@ -5,6 +5,7 @@
 // says what changed (docs/principles.md, principle 3); undoing an AI request
 // keeps what someone else changed after the request touched it.
 import type { ResolvedOp } from './ops.ts';
+import type { PatchNode, PortRef, PortSpec } from './schema.ts';
 
 export type ChangeKey = string;
 /** When an author last read the work: one revision for all of it, or one for each key. */
@@ -19,26 +20,71 @@ export interface Change {
   label: string;
 }
 
+const input = ({ node, port }: PortRef) => `node:${node}/in:${port}`;
+const output = ({ node, port }: PortRef) => `node:${node}/out:${port}`;
+
+/** A published control occupies its input. A pad uses a knob independently of cables and other pads. */
+function controlKeys({
+  id,
+  binding,
+  xyBindings,
+}: Pick<PatchNode, 'id' | 'binding' | 'xyBindings'>) {
+  if (binding) return [input(binding)];
+  // A linked pad cannot itself have cables on either axis.
+  if (xyBindings)
+    return [
+      ...[xyBindings.x, xyBindings.y].map(node => `node:${node}/axis/${id}`),
+      ...['x', 'y'].flatMap(port => [input({ node: id, port }), output({ node: id, port })]),
+    ];
+  return [];
+}
+
+type PortShape = PortSpec & { role?: string };
+
+/** A label or default change leaves the same port available. */
+export function changedPortIds(before: PortShape[], after: PortShape[]) {
+  const missing = (a: PortShape[], b: PortShape[]) =>
+    a
+      .filter(p => !b.some(q => q.id === p.id && q.type === p.type && q.role === p.role))
+      .map(p => p.id);
+  return [...new Set([...missing(before, after), ...missing(after, before)])];
+}
+
+const inputKeys = (node: string, ids: string[]) =>
+  ids.flatMap(port => [input({ node, port }), `node:${node}/value:${port}`]);
+
 /** The parts of the work an operation changes. */
 export function keysOf(op: ResolvedOp): ChangeKey[] {
   switch (op.op) {
     case 'addNode':
     case 'removeNode':
-      return [`node:${op.node.id}`];
+      return [`node:${op.node.id}`, ...controlKeys(op.node)];
     case 'addEdge':
     case 'removeEdge':
-      return [
-        `edge:${op.edge.id}`,
-        `node:${op.edge.from.node}/out:${op.edge.from.port}`,
-        `node:${op.edge.to.node}/in:${op.edge.to.port}`,
-      ];
+      return [`edge:${op.edge.id}`, output(op.edge.from), input(op.edge.to)];
     case 'setValue':
       return [`node:${op.node}/value:${op.port}`];
     case 'setConfig':
-      return [`node:${op.node}/config:${op.key}`];
-    case 'setField':
-      // A use's ports and defaults come from its part definition.
-      return op.field === 'iface' ? [] : [`node:${op.node}/${op.field}`];
+      return [`node:${op.node}/config:${op.key}`, ...inputKeys(op.node, op.changedInputs ?? [])];
+    case 'setField': {
+      // A part use derives its interface from the definition. Track only ports
+      // that have changed shape, so its other parameters remain independent.
+      const keys = op.field === 'iface' ? [] : [`node:${op.node}/${op.field}`];
+      if (op.field === 'binding' || op.field === 'xyBindings')
+        for (const value of [op.from, op.to])
+          keys.push(...controlKeys({ id: op.node, [op.field]: value }));
+      if (op.field === 'patchOnly')
+        for (const field of ['axis', 'panel', 'binding', 'xyBindings'])
+          keys.push(`node:${op.node}/${field}`);
+      if (op.field === 'ports' || op.field === 'iface') {
+        const from = op.from as PatchNode['ports' | 'iface'];
+        const to = op.to as PatchNode['ports' | 'iface'];
+        keys.push(...inputKeys(op.node, changedPortIds(from?.inputs ?? [], to?.inputs ?? [])));
+        for (const port of changedPortIds(from?.outputs ?? [], to?.outputs ?? []))
+          keys.push(output({ node: op.node, port }));
+      }
+      return [...new Set(keys)];
+    }
     case 'setDoc':
       return [`doc/${op.field}`];
     case 'setSize':
@@ -64,9 +110,17 @@ export function keysOf(op: ResolvedOp): ChangeKey[] {
 export const fileOf = (key: ChangeKey) =>
   key.startsWith('file:') ? key.slice('file:'.length) : null;
 
+/** Nodes and decorations share an ID space. Reusing a released ID depends on
+ * the removal that freed it, even when the new owner is a different kind. */
+const sameId = (node: string, element: string) =>
+  node.startsWith('node:') &&
+  element.startsWith('element:') &&
+  !node.includes('/') &&
+  node.slice(5) === element.slice(8);
+
 /** The same thing, or one contains the other (a node and one of its values). */
 export const overlaps = (a: ChangeKey, b: ChangeKey) =>
-  a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+  a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`) || sameId(a, b) || sameId(b, a);
 
 /** A key in words, for people and the AI. */
 export function describeKey(key: ChangeKey): string {
@@ -87,6 +141,7 @@ export function describeKey(key: ChangeKey): string {
             : kind === 'doc'
               ? `the work's ${rest.join('/') || 'name'}`
               : `the plugin's ${rest.join('/')}`;
+  if (rest[0] === 'axis') return `${what} (XY pad${rest[1] ? ' ' + rest[1] : ''})`;
   const field = kind === 'doc' || kind === 'ui' ? '' : rest.join('/');
   return field ? `${what} (${field.replace(/^(value|config|in|out):/, '')})` : what;
 }
