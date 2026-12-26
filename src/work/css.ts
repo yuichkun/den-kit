@@ -643,9 +643,18 @@ function visitUrls(nodes: Node[], visit: (n: NameToken) => void) {
   }
 }
 
-/** The target of every url() in the CSS, as written. */
-export function cssUrls(css: string): string[] {
+/** The targets of url() and, for project stylesheets, quoted @imports. */
+export function cssUrls(css: string, includeImports = false): string[] {
   const found: string[] = [];
-  visitUrls(parse(tokenize(css)), n => found.push(n.v));
+  const tree = parse(tokenize(css));
+  visitUrls(tree, n => found.push(n.v));
+  if (includeImports) {
+    let importing = false;
+    for (const n of tree) {
+      if (n.t === 'ws') continue;
+      if (importing && n.t === 'str') found.push(n.v);
+      importing = n.t === 'at' && n.v.toLowerCase() === 'import';
+    }
+  }
   return found;
 }

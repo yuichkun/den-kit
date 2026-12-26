@@ -5,6 +5,7 @@ import { cssFontFamilies } from './css.ts';
 import { partNames } from './files.ts';
 import { assetReads } from './codebox-assets.ts';
 import { faceAssetUses } from './face.ts';
+import { collectCode } from './part-code.ts';
 import { usedParts } from './parts.ts';
 import type { PatchDocument } from './schema.ts';
 import {
@@ -26,7 +27,8 @@ export function mayReadAssetsInCode(doc: PatchDocument): boolean {
   );
 }
 
-/** Where the work uses each asset, leaving out the face of part `skip`. */
+/** Where the work uses each asset. A part update skips its own face and checks
+ * other code parts before replacing any files. */
 export function workAssetUses(doc: PatchDocument, skip?: string): Map<string, string[]> {
   const used = usedParts(doc);
   const nodes = Object.values(doc.nodes).filter(n => n.inside === undefined || used.has(n.inside));
@@ -49,9 +51,18 @@ export function workAssetUses(doc: PatchDocument, skip?: string): Map<string, st
         add(asset.id, 'css');
     }
   }
+  // A My parts update must not silently replace a file another code part can read.
+  const layers = skip ? Object.values(doc.ui.elements) : undefined;
   for (const def of Object.values(doc.parts))
-    if (def.id !== skip && used.has(def.id) && def.face)
+    if (def.id !== skip && used.has(def.id) && def.face) {
+      layers?.push(...def.face.elements);
       for (const path of faceAssetUses(def.face).keys()) add(path, `${def.name}'s face`);
+    }
+  if (layers) {
+    const { assets, dynamicAssets, problem } = collectCode(doc.files, layers);
+    for (const path of dynamicAssets || problem ? Object.keys(assetsOf(doc.files)) : assets)
+      add(path, 'a code part');
+  }
   for (const node of nodes) {
     for (const [key, value] of Object.entries(node.config))
       if (isAssetPath(value)) add(value, `${node.id}'s ${key}`);

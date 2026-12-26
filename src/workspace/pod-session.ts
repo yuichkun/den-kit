@@ -37,7 +37,7 @@ import { usesOfAsset } from '../work/asset-uses.ts';
 import { assetFile, assetSource, assetsOf, type AssetMeta } from '../work/ui.ts';
 
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
-import { controlsSource, templateFiles } from './template.ts';
+import { controlsSource, hasProject, templateFiles } from './template.ts';
 import { parameters } from '../work/parameters.ts';
 import type { Catalog } from '../work/catalog.ts';
 import type { Availability } from '../host/availability.ts';
@@ -575,7 +575,7 @@ export class PodSession {
   /** The document's files (or the template, while the work has no project) plus den-kit's generated ones. */
   wanted(doc: PatchDocument = this.session.doc.value): Map<string, string> {
     const own = textFiles(doc.files);
-    const files = new Map(Object.entries(Object.keys(own).length ? own : templateFiles()));
+    const files = new Map(Object.entries(hasProject(own) ? own : { ...templateFiles(), ...own }));
     for (const [path, text] of Object.entries(this.kit)) files.set(path, text);
     files.set('src/kit/controls.ts', controlsSource(parameters(doc, this.session.catalog)));
     return files;

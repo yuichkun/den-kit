@@ -80,6 +80,13 @@ function harness(project: Record<string, string>) {
 }
 
 describe('reading the project back', () => {
+  it('keeps text assets alongside the template until the work has project sources', () => {
+    const { pod } = harness({ 'assets/curve.json': '[1,2]' });
+    const files = pod.wanted();
+    expect(files.get('assets/curve.json')).toBe('[1,2]');
+    expect(files.has('package.json')).toBe(true);
+    expect(files.has('src/main.ts')).toBe(true);
+  });
   it("when the work refuses what changed, the project's text files go back to the work's, and nothing of it lands later", async () => {
     const { pod, files } = harness({ 'src/main.ts': 'work\n', 'src/gone.ts': 'stays\n' });
     const ready = pod.ensure();

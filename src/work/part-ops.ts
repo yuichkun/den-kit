@@ -8,8 +8,9 @@ import { fail } from './op-error.ts';
 import type { ResolvedOp } from './ops.ts';
 import { checkFace } from './face.ts';
 import { assetFile, assetsOf, checkAsset } from './ui.ts';
-import { usesOfAsset } from './asset-uses.ts';
+import { workAssetUses } from './asset-uses.ts';
 import { checkBundle, extractBundle, type PartBundle } from './library.ts';
+import { faceLayers, placeCode } from './part-code.ts';
 import {
   RANGE_UNITS,
   hasParts,
@@ -49,6 +50,7 @@ export interface PartDraft {
   doc: PatchDocument;
   readonly catalog: Catalog;
   apply(op: ResolvedOp): void;
+  setProjectFiles(files: Record<string, string>): void;
 }
 
 const byId = <T extends { id: string }>(a: T, b: T) => a.id.localeCompare(b.id);
@@ -1051,8 +1053,16 @@ function addBundle(
   draft: PartDraft,
   bundle: PartBundle,
   ids: { parts: Record<string, string>; nodes: Record<string, string> },
+  localFace = false,
 ): PartDef {
   const doc = () => draft.doc;
+  if (!localFace) {
+    const layers = faceLayers(bundle);
+    const { names, add } = placeCode(doc().files, layers, bundle.code);
+    if (Object.keys(add).length) draft.setProjectFiles(add);
+    // checkBundle owns these face elements, never the library's originals.
+    for (const el of layers) if (el.kind === 'code') el.part = names.get(el.part)!;
+  }
   const node = (id: NodeId) => ids.nodes[id]!;
   const def = (d: PartDef, id: string): PartDef => ({
     ...clone(d),
@@ -1097,13 +1107,14 @@ function addAssets(
   bundle: PartBundle,
   update?: { part: string; earlier: ReadonlySet<string> },
 ) {
+  let uses: Map<string, string[]> | undefined;
   for (const asset of Object.values(bundle.assets ?? {}).sort(byId)) {
     const file = assetFile(checkAsset(asset));
     const here = draft.doc.files[asset.id];
     if (here && JSON.stringify(here) === JSON.stringify(file)) continue;
     if (here) {
       const others = update?.earlier.has(asset.id)
-        ? usesOfAsset(draft.doc, asset.id, update.part)
+        ? ((uses ??= workAssetUses(draft.doc, update.part)).get(asset.id) ?? [])
         : null;
       if (!others || others.length)
         fail(
@@ -1121,6 +1132,7 @@ export function importPart(
   draft: PartDraft,
   intent: {
     bundle: unknown;
+    localFace?: true;
     from?: PartDef['from'];
     node?: NodeId;
     pos?: XY;
@@ -1136,7 +1148,7 @@ export function importPart(
   if (intent.inside !== undefined) requirePart(doc(), intent.inside);
   const ids = bundleIds(doc(), bundle as PartBundle, intent.ids);
   addAssets(draft, bundle as PartBundle);
-  const root = addBundle(draft, bundle as PartBundle, ids);
+  const root = addBundle(draft, bundle as PartBundle, ids, intent.localFace);
   if (intent.from) root.from = { ...intent.from };
   draft.apply({ op: 'addPart', part: root });
   const useId = intent.node ?? nextNodeId(doc(), root.id);

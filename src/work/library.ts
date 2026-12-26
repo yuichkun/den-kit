@@ -29,11 +29,13 @@ import { checkFace, faceAssetUses } from './face.ts';
 import {
   MAX_ASSET_BYTES,
   assetSource,
+  assetFile,
   assetsOf,
   checkAsset,
   styleAssets,
   type AssetMeta,
 } from './ui.ts';
+import { checkCode, collectCode, codePath, faceLayers, type PartCode } from './part-code.ts';
 import { assetReads } from './codebox-assets.ts';
 import { membersOf, partIdFor, partInterface, readParamRange } from './parts.ts';
 import { cutText } from './text.ts';
@@ -54,6 +56,7 @@ export interface PartBundle {
   edges: Record<EdgeId, PatchEdge>;
   /** The assets it uses (what they are; the bytes stay in the host's storage, and go inside exported files). */
   assets?: Record<string, AssetMeta>;
+  code?: PartCode;
 }
 export interface MyPartVersion {
   version: number;
@@ -138,7 +141,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** The part `defId` of `doc` with all it needs (the parts used inside it too). */
-export function extractBundle(doc: PatchDocument, defId: string): PartBundle {
+export function extractBundle(doc: PatchDocument, defId: string, saving = false): PartBundle {
   const root = doc.parts[defId];
   if (!root) throw new Error(`No part "${defId}".`);
   const parts: Record<string, PartDef> = {};
@@ -169,7 +172,8 @@ export function extractBundle(doc: PatchDocument, defId: string): PartBundle {
   // The assets it uses: its faces' pictures and fonts, what its sound reads (a sampler's sound, a
   // codebox's assets) and what its controls' styles show.
   const files = assetsOf(doc.files);
-  const used = new Set<string>();
+  const { code, assets: used, problem } = collectCode(doc.files, faceLayers({ part, parts }));
+  if (saving && problem) throw new Error(problem);
   for (const def of [part, ...Object.values(parts)])
     if (def.face) for (const id of faceAssetUses(def.face).keys()) used.add(id);
   for (const n of Object.values(nodes)) {
@@ -179,7 +183,14 @@ export function extractBundle(doc: PatchDocument, defId: string): PartBundle {
   }
   const assets: Record<string, AssetMeta> = {};
   for (const id of [...used].sort()) if (files[id]) assets[id] = clone(files[id]!);
-  return { part, parts, nodes, edges, ...(Object.keys(assets).length ? { assets } : {}) };
+  return {
+    part,
+    parts,
+    nodes,
+    edges,
+    ...(code ? { code } : {}),
+    ...(Object.keys(assets).length ? { assets } : {}),
+  };
 }
 
 /**
@@ -214,6 +225,24 @@ export function bundleHash(bundle: PartBundle): string {
   const nn = (id: string) => nodeName.get(id) ?? `?${id}`;
   const portRefs = (list: Array<PartPort | PartParam>) =>
     list.map(p => ({ ...p, node: nn(p.node) }));
+  // A work may rename an entry. Compare its references and source under a stable name.
+  const entries = new Map<string, string>();
+  const files = { ...bundle.code?.files };
+  const face = (def: PartDef) => {
+    if (!bundle.code || !def.face) return def.face ?? null;
+    const elements = def.face.elements.map(el => {
+      if (el.kind !== 'code') return el;
+      const path = codePath(bundle.code!.files, el.part);
+      if (!entries.has(path)) {
+        const name = 'entry' + entries.size;
+        entries.set(path, name);
+        files[name + (path.endsWith('x') ? '.tsx' : '.ts')] = files[path];
+        delete files[path];
+      }
+      return { ...el, part: entries.get(path) };
+    });
+    return { ...def.face, elements };
+  };
   const shape = {
     defs: defs.map(d => ({
       id: pn(d.id),
@@ -222,8 +251,9 @@ export function bundleHash(bundle: PartBundle): string {
       inputs: portRefs(d.inputs),
       outputs: portRefs(d.outputs),
       params: portRefs(d.params),
-      face: d.face ?? null,
+      face: face(d),
     })),
+    ...(bundle.code ? { code: { files, dependencies: bundle.code.dependencies } } : {}),
     nodes: Object.values(bundle.nodes)
       .map(n => {
         const { pos: _p, id, inside, part, ...rest } = n;
@@ -289,7 +319,7 @@ export function saveToLibrary(
 ): SaveResult {
   const def = doc.parts[defId];
   if (!def) throw new Error(`No part "${defId}".`);
-  const bundle = extractBundle(doc, defId);
+  const bundle = extractBundle(doc, defId, true);
   const hash = bundleHash(bundle);
   let source = sourceEntry(library, def.from, hash);
   if (!source) {
@@ -593,7 +623,23 @@ export function checkBundle(raw: unknown, catalog: Catalog): PartBundle | string
         /* left behind */
       }
     }
-  return { part: root, parts, nodes, edges, ...(Object.keys(assets).length ? { assets } : {}) };
+  const bundle: PartBundle = {
+    part: root,
+    parts,
+    nodes,
+    edges,
+    ...(Object.keys(assets).length ? { assets } : {}),
+  };
+  if (raw.code !== undefined) {
+    const code = checkCode(
+      raw.code,
+      faceLayers(bundle),
+      Object.fromEntries(Object.values(assets).map(a => [a.id, assetFile(a)])),
+    );
+    if (typeof code === 'string') return code;
+    bundle.code = code;
+  }
+  return bundle;
 }
 
 // ---- files and storage -------------------------------------------------------------------

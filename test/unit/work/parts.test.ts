@@ -7,6 +7,7 @@ import { currentValues, generate } from '../../../src/sound/codegen.ts';
 import { describePatch } from '../../../src/ai/describe.ts';
 import { moduleBox } from '../../../src/work/layout.ts';
 import { History } from '../../../src/work/history.ts';
+import { extractBundle } from '../../../src/work/library.ts';
 import {
   applyIntents,
   applyResolvedOps,
@@ -56,6 +57,67 @@ const bass = () => starter('bass', catalog);
 /** The bass's oscillator, filter and VCA made into a part "Tone" (use tone1). */
 const toned = () =>
   apply(bass(), { op: 'makePart', ids: ['osc1', 'filter1', 'vca1'], name: 'Tone' });
+
+describe('updating a part with a new version of a binary asset', () => {
+  const id = 'assets/table.bin';
+  const hash = `sha256-${'1'.repeat(64)}`;
+  const read = `export const read = kit => kit.asset('${id}');`;
+  const face = (part: string) => ({
+    width: 100,
+    height: 80,
+    controls: [],
+    elements: [
+      { id: 'view', kind: 'code' as const, part, props: {}, rect: { x: 0, y: 0, w: 100, h: 80 } },
+    ],
+  });
+  const original = () =>
+    apply(
+      toned().doc,
+      {
+        op: 'addAsset',
+        asset: { id, hash, name: 'table.bin', mime: 'application/octet-stream', bytes: 4 },
+      },
+      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': read } },
+      { op: 'updatePart', part: 'tone', face: face('meter') },
+    ).doc;
+  function update(doc: PatchDocument) {
+    const bundle = extractBundle(doc, 'tone');
+    bundle.assets![id]!.hash = `sha256-${'2'.repeat(64)}`;
+    return apply(doc, { op: 'replacePart', part: 'tone', bundle });
+  }
+  it('allows a file used only by the face being replaced', () => {
+    const doc = original();
+    const result = update(doc);
+    expect(result.doc.files[id]).toMatchObject({ hash: `sha256-${'2'.repeat(64)}` });
+    undoes(doc, result);
+  });
+  it.each([
+    ['a literal path', read],
+    ['a dynamic path', 'export const read = (kit, path) => kit.asset(path);'],
+    ['incomplete code', 'export const read = kit => kit.asset('],
+  ])('protects a file another code part on the plugin may read with %s', (_, source) => {
+    const { doc } = apply(
+      original(),
+      { op: 'setProjectFiles', files: { 'src/parts/other.ts': source } },
+      { op: 'addElement', element: face('other').elements[0]! },
+    );
+    expect(failure(() => update(doc)).code).toBe('duplicate-id');
+    expect(doc.files[id]).toMatchObject({ hash });
+  });
+  it('protects a file read in a helper imported by another face', () => {
+    const { doc } = apply(
+      original(),
+      {
+        op: 'setProjectFiles',
+        files: { 'src/parts/other.ts': "export { read } from '../helper';", 'src/helper.ts': read },
+      },
+      { op: 'makePart', ids: ['gain1'], name: 'Level' },
+      { op: 'updatePart', part: 'level', face: face('other') },
+    );
+    expect(failure(() => update(doc)).code).toBe('duplicate-id');
+    expect(doc.files[id]).toMatchObject({ hash });
+  });
+});
 
 describe('making a part from modules', () => {
   it('separates part inputs feeding the same module', () => {

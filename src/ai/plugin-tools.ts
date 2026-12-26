@@ -4,6 +4,7 @@
 // (addControl, putFace, makeScreenPart, placeMyPart, wearLook; bundled pictures by
 // id). Pure functions over the patch;
 // llm-workspace.ts calls them.
+import { codeProject } from '../workspace/template.ts';
 import { controlWithValues } from '../work/bindings.ts';
 import type { Catalog } from '../work/catalog.ts';
 import type { Transaction } from '../work/history.ts';
@@ -793,6 +794,10 @@ export function expandOps(
         }),
       );
       const ids = bundleIds(here, v.bundle, {}, undefined, named);
+      for (const intent of codeProject(here.files, v.bundle.code)) {
+        intents.push(intent);
+        origin.push(at);
+      }
       intents.push({
         op: 'importPart',
         bundle: v.bundle,
