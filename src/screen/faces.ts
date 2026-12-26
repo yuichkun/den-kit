@@ -433,6 +433,7 @@ export function screenPartIntents(
   const intents: Intent[] = [
     {
       op: 'importPart',
+      localFace: true,
       bundle: {
         part: { id: part, name: called, inputs: [], outputs: [], params: [], face: made.face },
         parts: {},

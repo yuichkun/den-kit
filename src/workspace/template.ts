@@ -4,6 +4,8 @@
 // controls a part can read and move, with their ranges and the values a
 // double-click returns them to, as code (so a wrong id is a type error).
 import { GENERATED_FILES, textFiles, type WorkFile } from '../work/files.ts';
+import type { Intent } from '../work/ops.ts';
+import type { PartCode } from '../work/part-code.ts';
 import type { Parameter } from '../work/parameters.ts';
 
 const raw = import.meta.glob('/pod-template/**/*', {
@@ -34,6 +36,11 @@ export function withTemplate(
   files: Record<string, string | null>,
 ): Record<string, string | null> {
   return Object.keys(textFiles(work)).length ? files : { ...templateFiles(), ...files };
+}
+
+export function codeProject(work: Readonly<Record<string, WorkFile>>, code?: PartCode): Intent[] {
+  const files = code ? withTemplate(work, {}) : {};
+  return Object.keys(files).length ? [{ op: 'setProjectFiles', files }] : [];
 }
 
 /** A new code part's file (Insert ▸ Code part): something that moves, to start from. */

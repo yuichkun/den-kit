@@ -230,6 +230,8 @@ export type Intent =
   /** Place a part from My parts: its definition (and the parts inside it) come in with one use. `ids` pins the ids it gets (default: its own where free). */
   | {
       op: 'importPart';
+      /** Make a screen part from elements already on this work. */
+      localFace?: true;
       bundle: unknown;
       from?: PartDef['from'];
       node?: NodeId;
@@ -435,6 +437,9 @@ class Draft {
         throw new OpError(error.message, index, error.code, error.hint);
       throw new OpError(error instanceof Error ? error.message : String(error), index, 'internal');
     }
+  }
+  setProjectFiles(files: Record<string, string>) {
+    resolveIntent(this, { op: 'setProjectFiles', files }, []);
   }
   apply(op: ResolvedOp) {
     if (op.op !== 'setFile' || op.to !== undefined) this.removalUses = undefined;

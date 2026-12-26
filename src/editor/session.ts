@@ -2,6 +2,7 @@
 // compile→audio pipeline and the hooks the AI plugs into. Every change goes
 // through commit() with an author, so humans and AI edit the same way.
 import { shallowRef, ref, computed, markRaw, triggerRef, watch, type ShallowRef } from 'vue';
+import { codeProject } from '../workspace/template.ts';
 import { withDeadline } from '../work/deadline.ts';
 import { catalog } from '../sound/blocks/index.ts';
 import {
@@ -754,6 +755,7 @@ export class KitSession {
           },
         ]
       : [
+          ...codeProject(this.doc.value.files, last.bundle.code),
           {
             op: 'importPart',
             bundle: last.bundle,
@@ -781,6 +783,7 @@ export class KitSession {
       return { ok: false, message: 'There is no newer version in My parts.' };
     const r = this.commit(
       [
+        ...codeProject(this.doc.value.files, status.newer.bundle.code),
         {
           op: 'replacePart',
           part: defId,

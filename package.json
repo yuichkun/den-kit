@@ -37,6 +37,7 @@
     "release:version": "node scripts/release-version.ts"
   },
   "dependencies": {
+    "@babel/parser": "7.29.9",
     "@denaudio/den": "0.2.1",
     "@earendil-works/chord": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
@@ -78,6 +79,7 @@
     "ws": "8.22.0"
   },
   "devDependencies": {
+    "@babel/types": "7.29.8",
     "@electron/asar": "3.4.1",
     "@noble/hashes": "1.8.0",
     "@sentry/bundler-plugins": "11.16.0",

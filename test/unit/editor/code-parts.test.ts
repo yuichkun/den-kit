@@ -4,10 +4,12 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import { nextTick, ref, shallowRef, watch } from 'vue';
 import type { PodStatus } from '../../../src/workspace/pod-session.ts';
 import type { Host, Sandbox, Storage } from '../../../src/host/index.ts';
+import { copySelection, paste } from '../../../src/editor/clipboard.ts';
 import { CodeParts } from '../../../src/editor/code-parts.ts';
 import { KitSession } from '../../../src/editor/session.ts';
 import { Usage } from '../../../src/editor/usage/recorder.ts';
 import type { UsageRecord } from '../../../src/host/usage.ts';
+import { saveToLibrary } from '../../../src/work/library.ts';
 import { PARTS_FOLDER } from '../../../src/work/playable.ts';
 import { writeWorkFile } from '../../../src/work/work-file.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -371,6 +373,59 @@ describe("the editor's code parts", () => {
     await settled();
     expect(again.opened.at(-1)).toMatchObject({ origins: [], devices: ['midi'] });
   });
+
+  it.each(['paste', 'My parts'])(
+    'keeps each work’s own permissions when a code part arrives through %s',
+    async route => {
+      const { session, parts, opened, pod } = setup();
+      session.codeParts = parts;
+      await settled();
+      parts.set({ origin: 'https://source.example.com', on: true });
+      parts.set({ device: 'microphone', on: true });
+      const added = session.commit([
+        {
+          op: 'addElement',
+          element: { kind: 'code', part: 'meter', rect: { x: 0, y: 0, w: 100, h: 80 } },
+        },
+      ]);
+      if (!added.ok) throw added.error;
+      if (route === 'paste') expect(copySelection(session, added.created)).toBe(true);
+      else {
+        const made = session.makeScreenPart(added.created, 'Meter');
+        if (!made.ok) throw new Error(made.message);
+        const doc = session.doc.value;
+        const part = doc.nodes[made.use!]!.part!;
+        session.myParts.value = saveToLibrary(session.myParts.value, doc, part).library;
+        expect(await session.exportMyParts()).not.toMatch(/source\.example\.com|microphone/);
+      }
+      const source = session.doc.value;
+      session.loadStarter('pad');
+      await settled();
+      parts.set({ origin: 'https://target.example.com', on: true });
+      parts.set({ device: 'midi', on: true });
+      await settled();
+      const before = opened.length;
+      if (route === 'paste') expect(await paste(session)).toBe(true);
+      else expect(session.placeMyPart(Object.keys(session.myParts.value.parts)[0]!).ok).toBe(true);
+      const path = 'src/parts/meter.ts';
+      expect(session.doc.value.files[path]).toEqual(source.files[path]);
+      pod.status.value = { is: 'ready', message: 'Ready.' };
+      await parts.beforeLook(session.doc.value);
+      expect(opened.length).toBeGreaterThan(before);
+      for (const settings of opened.slice(before))
+        expect(settings).toMatchObject({
+          origins: ['https://target.example.com'],
+          devices: ['midi'],
+        });
+
+      session.replace(source, 'Bass', false);
+      await settled();
+      expect(opened.at(-1)).toMatchObject({
+        origins: ['https://source.example.com'],
+        devices: ['microphone'],
+      });
+    },
+  );
 
   it('record which kind of permission the person set, and never the origin', () => {
     const { session, parts } = setup();

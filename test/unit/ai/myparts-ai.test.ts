@@ -110,6 +110,39 @@ describe('My parts and the LLM', () => {
     const patch = await ws.call('kit_get_patch', {});
     expect(patch.text).toMatch(/\(from My parts: tone v1\)/);
   });
+  it('starts the project when a My part brings code in the same call as putFace', async () => {
+    const library = shelf();
+    const bundle = library.parts.tone.versions[0].bundle;
+    const path = 'src/parts/display.ts';
+    bundle.code = { files: { [path]: 'export default 1;' }, dependencies: {} };
+    bundle.part.face = {
+      width: 100,
+      height: 80,
+      controls: [],
+      elements: [
+        {
+          id: 'screen',
+          kind: 'code',
+          part: 'display',
+          props: {},
+          rect: { x: 0, y: 0, w: 100, h: 80 },
+        },
+      ],
+    };
+    const { ws, state } = workspace(library);
+    const r = await ws.call('kit_apply_ops', {
+      ops: [
+        { op: 'placeMyPart', id: 'tone', node: 'lead1' },
+        { op: 'putFace', node: 'lead1' },
+      ],
+    });
+    expect(r.success, r.text).toBe(true);
+    expect(state.live.files[path]).toEqual({ text: 'export default 1;' });
+    expect(state.live.files['package.json']).toBeDefined();
+    expect(Object.values(state.live.ui.elements)).toContainEqual(
+      expect.objectContaining({ kind: 'code', part: 'display' }),
+    );
+  });
   it('placed again, a My part is one more use of the part already here (in the same call too); changed here, it comes in anew', async () => {
     const { ws, state } = workspace(shelf());
     const first = await ws.call('kit_apply_ops', { ops: [{ op: 'placeMyPart', id: 'tone' }] });

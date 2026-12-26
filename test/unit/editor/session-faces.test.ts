@@ -3,6 +3,10 @@
 // pictures and put on another plugin at once when placed there (not when placed
 // inside a part); My parts files carry the pictures' bytes; a face of one
 // control stays a face.
+import { copySelection, paste } from '../../../src/editor/clipboard.ts';
+import { insertIntents } from '../../../src/screen/inserts.ts';
+import { partPath, textFiles, WORK_LIMITS } from '../../../src/work/files.ts';
+import { starterPart, withTemplate } from '../../../src/workspace/template.ts';
 import { assetsOf, stackOrder } from '../../../src/work/ui.ts';
 import { describe, expect, it } from 'vite-plus/test';
 import { KitSession, MY_PARTS_KEY, type StorageLike } from '../../../src/editor/session.ts';
@@ -10,7 +14,13 @@ import { starter } from '../../../src/work/starters.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import { generate } from '../../../src/sound/codegen.ts';
 import { faceGroup, faceOf } from '../../../src/work/face.ts';
-import { libraryAssets, parseLibrary, serializeLibrary } from '../../../src/work/library.ts';
+import {
+  checkBundle,
+  latest,
+  libraryAssets,
+  parseLibrary,
+  serializeLibrary,
+} from '../../../src/work/library.ts';
 import { parseDocument, serializeDocument } from '../../../src/work/persistence.ts';
 import { validate } from '../../../src/work/validate.ts';
 import { faceOnPlugin } from '../../../src/screen/faces.ts';
@@ -343,5 +353,202 @@ describe('a face of one control in the session', () => {
     if (!back.ok) throw new Error(back.error);
     expect(back.doc.ui.groups[faceGroup('tone1')]).toEqual([reso]);
     expect(storage.getItem(MY_PARTS_KEY)).toBeNull();
+  });
+});
+
+describe('code on a part’s face or the clipboard', () => {
+  const path = partPath('wave');
+  const source = "import { part } from '../kit'; export default part({ mount() {} });";
+  const code = (s: KitSession) =>
+    Object.values(s.doc.value.ui.elements).flatMap(e => (e.kind === 'code' ? [e.part] : []));
+  function insert(s: KitSession, text = source) {
+    const result = s.commit(
+      insertIntents('code', { x: 0, y: 0 }, s.doc.value, catalog, {
+        codeFiles: name => withTemplate(s.doc.value.files, { [partPath(name)]: starterPart(name) }),
+      }),
+    );
+    if (!result.ok) throw result.error;
+    expect(s.commit([{ op: 'setProjectFiles', files: { [path]: text } }]).ok).toBe(true);
+    return result.created[0]!;
+  }
+  async function save(s: KitSession, id: string) {
+    expect(s.makeScreenPart([id], 'Screen').ok).toBe(true);
+    expect((await s.saveToMyParts('screen')).ok).toBe(true);
+    return Object.keys(s.myParts.value.parts)[0]!;
+  }
+
+  for (const route of ['paste', 'My parts']) {
+    it.each(['same work', 'empty work', 'name taken'])(
+      'keeps the source and the existing code on ' + route + ' into %s',
+      async where => {
+        const s = makeSession(memoryStorage());
+        const id = insert(s);
+        const entry = route === 'My parts' ? await save(s, id) : undefined;
+        if (!entry) expect(copySelection(s, [id])).toBe(true);
+        if (where !== 'same work') s.loadStarter('pad');
+        if (where === 'name taken') insert(s, 'export default 2;');
+        const before = s.doc.value;
+        const place = () => (entry ? s.placeMyPart(entry).ok : paste(s));
+        expect(await place()).toBe(true);
+        const name = where === 'name taken' ? 'wave-2' : 'wave';
+        expect(code(s).at(-1)).toBe(name);
+        expect(s.doc.value.files[partPath(name)]).toEqual({ text: source });
+        expect(s.doc.value.files['package.json']).toBeDefined();
+        if (where !== 'empty work') expect(s.doc.value.files[path]).toEqual(before.files[path]);
+        if (entry) expect(s.myPartStatus('screen').changedHere).toBe(false);
+        expect(await place()).toBe(true);
+        expect(code(s).slice(-2)).toEqual([name, name]);
+        if (entry) expect(Object.keys(s.doc.value.parts)).toEqual(['screen']);
+        s.undo();
+        s.undo();
+        expect(s.doc.value.files).toEqual(before.files);
+        expect(s.doc.value.ui.elements).toEqual(before.ui.elements);
+      },
+    );
+  }
+
+  it('keeps code edits as versions, including after export, import and a name clash', async () => {
+    const home = makeSession(memoryStorage());
+    const id = await save(home, insert(home));
+    const s = makeSession(memoryStorage());
+    insert(s, 'export default 2;');
+    expect((await s.importMyParts(await home.exportMyParts())).ok).toBe(true);
+    expect(s.placeMyPart(id).ok).toBe(true);
+    expect(code(s)).toEqual(['wave', 'wave-2']);
+    expect(s.doc.value.files[partPath('wave-2')]).toEqual({ text: source });
+    expect(
+      home.commit([{ op: 'setProjectFiles', files: { [path]: 'export default 3;' } }]).ok,
+    ).toBe(true);
+    expect(home.myPartStatus('screen').changedHere).toBe(true);
+    expect((await home.saveToMyParts('screen')).message).toContain('v2');
+    expect((await s.importMyParts(await home.exportMyParts())).ok).toBe(true);
+    expect(s.updateFromMyParts('screen').ok).toBe(true);
+    expect(s.myPartStatus('screen')).toMatchObject({ version: 2, changedHere: false });
+    expect(s.placeMyPart(id).ok).toBe(true);
+    expect(s.doc.value.files[partPath(code(s).at(-1)!)]).toEqual({ text: 'export default 3;' });
+    expect(s.doc.value.files[path]).toEqual({ text: 'export default 2;' });
+  });
+
+  it('takes a nested face with a copied part use and keeps the extension the kit loads', async () => {
+    const s = makeSession(memoryStorage());
+    insert(s);
+    expect(
+      s.commit([
+        { op: 'setProjectFiles', files: { [path]: null, [path + 'x']: source } },
+        { op: 'makePart', ids: ['osc1'], name: 'Inner' },
+        {
+          op: 'updatePart',
+          part: 'inner',
+          face: {
+            width: 240,
+            height: 140,
+            controls: [],
+            elements: Object.values(s.doc.value.ui.elements),
+          },
+        },
+        { op: 'makePart', ids: ['inner1'], name: 'Outer' },
+      ]).ok,
+    ).toBe(true);
+    expect(copySelection(s, ['outer1'])).toBe(true);
+    s.loadStarter('pad');
+    insert(s, 'export default 2;');
+    expect(await paste(s)).toBe(true);
+    expect(s.doc.value.parts.inner!.face!.elements[0]).toMatchObject({ part: 'wave-2' });
+    expect(s.doc.value.files[partPath('wave-2') + 'x']).toEqual({ text: source });
+    expect(s.doc.value.files[path]).toEqual({ text: 'export default 2;' });
+  });
+
+  it('refuses missing sources even if the receiving work has that name', async () => {
+    const s = makeSession(memoryStorage());
+    const id = insert(s);
+    expect(s.commit([{ op: 'setProjectFiles', files: { [path]: null } }]).ok).toBe(true);
+    expect(s.makeScreenPart([id], 'Screen').ok).toBe(true);
+    expect(await s.saveToMyParts('screen')).toMatchObject({
+      ok: false,
+      message: expect.stringContaining(path),
+    });
+    expect(copySelection(s, [id])).toBe(true);
+    s.loadStarter('pad');
+    insert(s);
+    const before = s.doc.value;
+    expect(await paste(s)).toBe(false);
+    expect(s.doc.value).toBe(before);
+    expect(s.toasts.value.at(-1)?.text).toContain(path);
+  });
+
+  it('brings only the imports and literal assets the code reads, never another project’s scripts', async () => {
+    const s = makeSession(memoryStorage());
+    decorate(s);
+    expect(await s.assets.putDataUrl(PNG)).toBe(LOGO_HASH);
+    const id = insert(s, "export { default } from '../draw';");
+    const helper =
+      "import { scale } from 'charts/scale'; export default kit => [kit.asset('assets/curve.json'), kit.asset('assets/logo.png')];";
+    expect(
+      s.commit([
+        {
+          op: 'setProjectFiles',
+          files: {
+            'src/draw.ts': helper,
+            'assets/curve.json': '[1,2]',
+            'src/unrelated.ts': '// unrelated',
+            'package.json': JSON.stringify({
+              scripts: { install: 'unrelated' },
+              dependencies: { charts: '^1.2.3', unrelated: '2.0.0' },
+            }),
+          },
+        },
+      ]).ok,
+    ).toBe(true);
+    const saved = await save(s, id);
+    expect(libraryAssets(s.myParts.value)).toMatchObject([{ id: LOGO }]);
+    const file = serializeLibrary(s.myParts.value, undefined, { assetData: { [LOGO_HASH]: PNG } });
+    expect(file).not.toContain('unrelated');
+    const other = makeSession(memoryStorage());
+    expect((await other.importMyParts(file)).report).toEqual([]);
+    expect(other.placeMyPart(saved).ok).toBe(true);
+    const files = textFiles(other.doc.value.files);
+    expect(files['src/draw.ts']).toBe(helper);
+    expect(files['assets/curve.json']).toBe('[1,2]');
+    expect(other.doc.value.files[LOGO]).toEqual(s.doc.value.files[LOGO]);
+    await expect.poll(() => other.assets.bytes(LOGO_HASH)).toEqual(await s.assets.bytes(LOGO_HASH));
+    expect(JSON.parse(files['package.json']!)).toMatchObject({
+      dependencies: { charts: '^1.2.3' },
+      scripts: { build: 'vite build' },
+    });
+    expect(copySelection(s, [id])).toBe(true);
+    s.loadStarter('pad');
+    insert(s);
+    expect(
+      s.commit([{ op: 'setProjectFiles', files: { 'src/draw.js': 'export default 2;' } }]).ok,
+    ).toBe(true);
+    const before = s.doc.value;
+    expect(await paste(s)).toBe(false);
+    expect(s.doc.value).toBe(before);
+    expect(s.toasts.value.at(-1)?.text).toContain('draw');
+    const pkg = JSON.stringify({ dependencies: { charts: '2.0.0' } });
+    expect(
+      s.commit([{ op: 'setProjectFiles', files: { 'src/draw.js': null, 'package.json': pkg } }]).ok,
+    ).toBe(true);
+    const conflict = s.doc.value;
+    expect(s.placeMyPart(saved)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('charts'),
+    });
+    expect(s.doc.value).toBe(conflict);
+  });
+  it('rejects unreferenced project files, invalid sources and oversized text in a My parts file', async () => {
+    const s = makeSession(memoryStorage());
+    const id = await save(s, insert(s));
+    const bundle = latest(s.myParts.value.parts[id]!).bundle;
+    for (const files of [
+      { [path]: source, 'package.json': '{}' },
+      { [path]: null },
+      { [path]: '\u0000' },
+      { [path]: 'x'.repeat(WORK_LIMITS.textBytes + 1) },
+    ]) {
+      expect(typeof checkBundle({ ...bundle, code: { files, dependencies: {} } }, catalog)).toBe(
+        'string',
+      );
+    }
   });
 });

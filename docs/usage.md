@@ -385,6 +385,16 @@ A code part draws part of the plugin screen. Open **Code** to edit its source fi
 and run commands in the work's web project. The [code-part guide](../pod-template/AGENTS.md)
 and the [API definitions](../pod-template/src/kit/index.ts) describe how to write one.
 
+Copy a code part and paste it in another work, or save its face to **My parts**
+and place it there. My parts exports include the code. If a different part has the
+same name, the incoming part gets a new name. One Undo removes the whole edit.
+
+den-kit follows literal relative imports under `src/`, package imports with a
+version in `package.json`, and literal `kit.asset('assets/…')` paths. Check paths
+built at run time yourself. If a required file is missing or a dependency conflicts,
+fix it in **Code** and copy or save again. Only place code you trust. It can use
+the network and devices you already allowed for the receiving work.
+
 Code tools run in BrowserPod without an account or key. On first use, den-kit
 downloads the runtime and installs the project's packages.
 

@@ -6,6 +6,9 @@
 // on while a pasted module would land on another (placement.ts). File settings and
 // plugin layers carry asset metadata; the paste reads the contents from the session’s store.
 // A part use carries its definition, including the parts used inside it.
+// Code parts keep their live references here and take a snapshot to other works.
+import { codeProject } from '../workspace/template.ts';
+import { collectCode, placeCode } from '../work/part-code.ts';
 import { controlWithValues } from '../work/bindings.ts';
 import { clampPortValue } from '../work/catalog.ts';
 import { freeSpotNear } from '../work/layout.ts';
@@ -30,6 +33,8 @@ import type { KitSession } from './session.ts';
 import { clearOffset, PASTE_STEP } from './placement.ts';
 
 interface Copied {
+  work: string;
+  sources: ReturnType<typeof collectCode>;
   nodes: PatchNode[];
   parts: Map<string, { bundle: PartBundle; hash: string; from: PartDef['from']; use: string }>;
   assets: Map<string, AssetMeta>;
@@ -83,11 +88,14 @@ export function copySelection(
       const meta = files[path];
       if (meta) assets.set(path, meta);
     }
-  for (const path of screenAssets(nodes, layers)) {
+  const sources = collectCode(doc.files, layers);
+  for (const path of [...screenAssets(nodes, layers), ...sources.assets]) {
     const meta = files[path];
     if (meta) assets.set(path, meta);
   }
   copied = {
+    work: doc.id,
+    sources,
     nodes,
     parts,
     assets,
@@ -106,7 +114,7 @@ type ImportPart = Extract<Intent, { op: 'importPart' }>;
 function planParts(session: KitSession, selection: Copied) {
   let doc = session.doc.value;
   const matches = new Map<string, string>();
-  const imports = new Map<string, { intent: ImportPart; node: string }>();
+  const imports = new Map<string, { project: Intent[]; intent: ImportPart; node: string }>();
   const refused = new Map<string, string>();
   const hashes = new Map<string, string>();
   const outerFirst = [...selection.parts.values()].sort(
@@ -128,11 +136,12 @@ function planParts(session: KitSession, selection: Copied) {
     const intent: ImportPart = { op: 'importPart', bundle, from };
     try {
       // Plan outside the destination part so its contents still compare as they were before paste.
-      const result = applyIntents(doc, [intent], session.catalog);
+      const project = codeProject(doc.files, bundle.code);
+      const result = applyIntents(doc, [...project, intent], session.catalog);
       doc = result.doc;
       const node = result.created[0]!;
       matches.set(id, doc.nodes[node]!.part!);
-      imports.set(use, { intent, node });
+      imports.set(use, { project, intent, node });
     } catch (error) {
       if (error instanceof ModuleLimitError) return error;
       if (!(error instanceof OpError)) throw error;
@@ -170,7 +179,31 @@ export async function paste(session: KitSession): Promise<boolean> {
   }
   const { clipboard, left, why } = fitting(session, selection, inside, parts);
   const rename = new Map<string, string>();
-  const intents: Intent[] = [...parts.imports.values()].map(placed => placed.intent);
+  const intents: Intent[] = [...parts.imports.values()].flatMap(placed => [
+    ...placed.project,
+    placed.intent,
+  ]);
+  const sources = clipboard.sources;
+  let codeNames = new Map<string, string>();
+  if (sources.code && clipboard.work !== doc.id) {
+    if (sources.problem) {
+      session.toast('warn', sources.problem);
+      return false;
+    }
+    try {
+      const project = codeProject(parts.doc.files, sources.code);
+      const work = project.length
+        ? applyIntents(parts.doc, project, session.catalog).doc
+        : parts.doc;
+      const { names, add } = placeCode(work.files, clipboard.layers, sources.code);
+      codeNames = names;
+      intents.push(...project, { op: 'setProjectFiles', files: add });
+    } catch (error) {
+      if (!(error instanceof OpError)) throw error;
+      session.toast('warn', error.message);
+      return false;
+    }
+  }
   const taken = new Set([
     ...Object.keys(parts.doc.nodes),
     ...Object.keys(doc.ui.elements),
@@ -216,6 +249,17 @@ export async function paste(session: KitSession): Promise<boolean> {
     placed.set(path, meta.id);
     return meta.id;
   }
+  // Literal asset paths in a source must still reach the same contents.
+  if (clipboard.work !== doc.id)
+    for (const path of sources.assets) {
+      if (pastePath(path) !== path) {
+        session.toast(
+          'warn',
+          `Cannot paste without the same file at "${path}". Check the code part’s assets.`,
+        );
+        return false;
+      }
+    }
   // Pictures and fonts cannot be left blank like a file picker. Never fall
   // through to a different file at the same path when the source is missing.
   for (const path of screenAssets(nodes, clipboard.layers)) {
@@ -330,6 +374,7 @@ export async function paste(session: KitSession): Promise<boolean> {
     }
     const copy = structuredClone(el);
     moveStyle(copy);
+    if (copy.kind === 'code') copy.part = codeNames.get(copy.part) ?? copy.part;
     if (copy.kind === 'image') copy.asset = moved(copy.asset);
     const id = fresh(el.id);
     const bound =
