@@ -58,6 +58,22 @@ const toned = () =>
   apply(bass(), { op: 'makePart', ids: ['osc1', 'filter1', 'vca1'], name: 'Tone' });
 
 describe('making a part from modules', () => {
+  it('refuses feedback through nested inputs and exposed knobs just as the expanded patch does', () => {
+    const { doc } = apply(
+      bass(),
+      { op: 'makePart', ids: ['osc1', 'filter1'], name: 'Tone' },
+      { op: 'makePart', ids: ['filter1'], name: 'Shape' },
+    );
+    const from = { node: 'vca1', port: 'out' };
+    for (const port of ['cutoff', 'resonance']) {
+      const to = { node: 'tone1', port };
+      const open = apply(doc, { op: 'disconnectInput', to }).doc;
+      const loop = { ...open, edges: { ...open.edges, back: { id: 'back', from, to } } };
+      expect(validate(loop, catalog).flatAnalysis.issues.map(i => i.code)).toContain('cycle');
+      expect(failure(() => apply(open, { op: 'connect', from, to })).code).toBe('cycle');
+    }
+  });
+
   it('separates part inputs feeding the same module', () => {
     const { doc } = apply(bass(), { op: 'makePart', ids: ['filter1'], name: 'Tone' });
     const inputs = doc.parts.tone!.inputs;

@@ -45,6 +45,57 @@ const inside = (session: KitSession, part: string | undefined) =>
 const toasts = (session: KitSession) => session.toasts.value.map(t => t.text);
 
 describe('paste', () => {
+  it('pastes a part and the modules between two independent paths through it into another work', async () => {
+    const source = makeSession();
+    const grouped = source.commit([
+      { op: 'makePart', ids: ['fenv1', 'aenv1', 'vca1'], name: 'Envelopes' },
+    ]);
+    if (!grouped.ok) throw grouped.error;
+    expect(copySelection(source, inside(source, undefined))).toBe(true);
+    const target = makeSession();
+    expect(await paste(target)).toBe(true);
+    const edges = Object.values(target.doc.value.edges);
+    expect(edges).toContainEqual(
+      expect.objectContaining({
+        from: { node: 'envelopes1', port: 'level' },
+        to: { node: 'fdepth2', port: 'a' },
+      }),
+    );
+    expect(edges).toContainEqual(
+      expect.objectContaining({
+        from: { node: 'filter2', port: 'out' },
+        to: { node: 'envelopes1', port: 'a' },
+      }),
+    );
+  });
+
+  it('duplicates both sides of a feedback path delayed inside a part', async () => {
+    const session = makeSession();
+    const grouped = session.commit([
+      { op: 'addNode', node: { id: 'add1', type: 'kit.add' } },
+      { op: 'addNode', node: { id: 'delay1', type: 'kit.history' } },
+      { op: 'connect', from: { node: 'mix1', port: 'out' }, to: { node: 'add1', port: 'a' } },
+      {
+        op: 'connect',
+        from: { node: 'add1', port: 'out' },
+        to: { node: 'gain1', port: 'in' },
+        replace: true,
+      },
+      { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'delay1', port: 'in' } },
+      { op: 'connect', from: { node: 'delay1', port: 'out' }, to: { node: 'add1', port: 'b' } },
+      { op: 'makePart', ids: ['gain1', 'delay1'], name: 'Return' },
+    ]);
+    if (!grouped.ok) throw grouped.error;
+    expect(await duplicate(session, ['return1', 'add1'])).toBe(true);
+    const copies = session.selection.value;
+    expect(copies).toHaveLength(2);
+    expect(
+      Object.values(session.doc.value.edges).filter(
+        e => copies.includes(e.from.node) && copies.includes(e.to.node),
+      ),
+    ).toHaveLength(2);
+  });
+
   it('copies the displayed value independently when a published control is pasted alone', async () => {
     const session = withPart();
     const knob = controlFor(session.doc.value, catalog, {

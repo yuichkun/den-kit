@@ -21,7 +21,7 @@ import {
 import { Background } from '@vue-flow/background';
 import '@vue-flow/core/dist/style.css';
 import '@vue-flow/core/dist/theme-default.css';
-import { createsCycle } from '../work/scope.ts';
+import { cycleCheck } from '../work/scope.ts';
 import type { Transaction } from '../work/history.ts';
 import type { Intent } from '../work/ops.ts';
 import { assetsOf } from '../work/ui.ts';
@@ -215,11 +215,15 @@ function onConnect(c: Connection) {
     },
   ]);
 }
+const cycles = computed(() => cycleCheck(session.doc.value));
 function isValidConnection(c: Connection) {
   // Vue Flow asks about every cable each time the cables change: one in the work is valid.
   if ('id' in c && typeof c.id === 'string' && session.doc.value.edges[c.id]) return true;
-  if (c.source === c.target) return false;
-  return !createsCycle(session.doc.value, c.source, c.target);
+  if (c.source === c.target || !c.sourceHandle || !c.targetHandle) return false;
+  return !cycles.value.createsCycle(
+    { node: c.source, port: c.sourceHandle },
+    { node: c.target, port: c.targetHandle },
+  );
 }
 /** Vue Flow draws the modules and cables inside the pane. */
 function onEmptyPatch(target: EventTarget | null) {
