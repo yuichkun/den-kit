@@ -50,6 +50,7 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
   const session = {
     catalog,
     doc: shallowRef(doc),
+    assets: { read: async () => null },
   } as unknown as WorkspaceSession;
   const files = new Map<string, string>([
     ['/home/test/work/node_modules/preserved-package/index.js', 'installed package kept'],
@@ -96,6 +97,10 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
     },
     async writeFile(path, content) {
       files.set(path, typeof content === 'string' ? content : new TextDecoder().decode(content));
+      if (path.endsWith('/.den-kit/build/request') && content) {
+        files.set('/home/test/.den-kit/build/done', JSON.stringify({ id: content }));
+        files.set('/home/test/.den-kit/build/files', JSON.stringify({ 'index.html': btoa('ok') }));
+      }
     },
     async readFile(path) {
       return files.get(path) ?? null;
@@ -207,6 +212,58 @@ describe('edits during project startup', () => {
 describe('project file synchronization', () => {
   const part = 'src/parts/mine.ts';
   const text = 'export default { mount() { return 1; } };';
+
+  it.each(['missing', 'unreadable'])(
+    'builds when asset contents are %s and writes them when they return',
+    async problem => {
+      const h = harness();
+      const doc = h.session.doc as Ref<PatchDocument>;
+      const path = 'assets/cover.svg';
+      const asset = { hash: 'sha256-' + '1'.repeat(64), bytes: 6, type: 'image/svg+xml' };
+      const bytes = new TextEncoder().encode('<svg/>');
+      const other = 'assets/icon.svg';
+      doc.value = {
+        ...doc.value,
+        files: {
+          ...doc.value.files,
+          [path]: asset,
+          [other]: { ...asset, hash: 'sha256-' + '2'.repeat(64) },
+        },
+      };
+      h.files.set('/home/test/work/' + path, 'stale');
+      const run = h.host.run.bind(h.host);
+      h.host.run = async (script, options) => {
+        if (script.startsWith('rm -f -- ') && script.includes(path))
+          h.files.delete(`${options?.cwd}/${path}`);
+        return run(script, options);
+      };
+      h.session.assets.read = async a => {
+        if (a.id === other) return bytes;
+        if (problem === 'unreadable') throw Error('Cannot read the picture.');
+        return null;
+      };
+      await boot(h);
+      expect(h.pod.status.value.is).toBe('ready');
+      expect(await h.pod.readFile(path)).toBeNull();
+      expect(await h.pod.readFile(other)).toBe('<svg/>');
+      expect(await h.pod.buildParts(doc.value)).toHaveProperty('index.html');
+
+      const before = doc.value;
+      doc.value = {
+        ...before,
+        files: { ...before.files, [path]: { ...asset, hash: 'sha256-' + '3'.repeat(64) } },
+      };
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await h.pod.buildParts(before)).toBe('changed');
+      expect(await h.pod.buildParts(doc.value)).toHaveProperty('index.html');
+
+      h.session.assets.read = async () => bytes;
+      doc.value = { ...doc.value, files: { ...doc.value.files, [part]: { text } } };
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await h.pod.readFile(path)).toBe('<svg/>');
+      expect(await h.pod.buildParts(doc.value)).toHaveProperty('index.html');
+    },
+  );
 
   async function failEdit(h: ReturnType<typeof harness>) {
     const doc = h.session.doc as Ref<PatchDocument>;

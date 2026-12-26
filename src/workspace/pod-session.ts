@@ -159,6 +159,10 @@ const LIST_FILES = `${GIT} ls-files -co --exclude-standard 2>/dev/null || find .
 /** den-kit's own git index of the stored assets as it wrote them: what a command changed or removed shows against it. */
 const ASSET_INDEX = '.git/den-kit-assets';
 const ASSET_MARK = '--den-kit-assets--';
+/** The source written to disk, or the source whose contents are missing and must be tried again. */
+type PodAsset = string | { missing: string };
+const matchesAsset = (known: PodAsset | undefined, asset: AssetMeta) =>
+  (typeof known === 'string' ? known : known?.missing) === assetSource(asset);
 /** Where an asset a command made comes from, as the work records it. */
 const MADE_IN_PROJECT: FileSource = { title: 'Made by a command in the project' };
 const binary = (text: string) => text.includes('\u0000') || text.includes('\uFFFD');
@@ -197,8 +201,8 @@ export class PodSession {
   private retrying: Promise<PodHost> | null = null;
   /** The pod's files as den-kit last wrote or read them (path → text). */
   private known = new Map<string, string>();
-  /** The work's assets in the pod as den-kit last wrote them (path → what their contents are). */
-  private knownAssets = new Map<string, string>();
+  /** The work's assets as of the last sync, by path. */
+  private knownAssets = new Map<string, PodAsset>();
   /** Null until the initial file cleanup and git initialization have run on this disk. */
   private repository: boolean | null = null;
   /** A command or the AI wrote in the project after it was last read back. */
@@ -455,11 +459,11 @@ export class PodSession {
     this.set({ is: 'syncing', message: 'Preparing project files…' });
     const synced = performance.now();
     const written = this.session.doc.value;
-    await this.writeAll(true);
+    const indexed = await this.writeAll(true);
     this.repository =
       (await this.system(`[ -d .git ] || ${GIT} init -q`, 'git init')).exitCode === 0;
     await this.excludeAssets();
-    await this.indexAssets([...this.knownAssets.keys()], [], true);
+    await this.indexAssets(indexed, [], true);
     await this.system(
       `${GIT} rev-parse -q --verify HEAD >/dev/null || { ${GIT} add -A && ${GIT} commit -qm 'den-kit: start' >/dev/null; }`,
       'git commit',
@@ -581,21 +585,22 @@ export class PodSession {
     return files;
   }
 
-  /** Write what changed in the document into the pod (everything on the first sync, removing what the work does not have). */
+  private async filesCommand(command: string, cwd = this.projectDir) {
+    const result = await this.host!.run(command, { cwd, timeoutMs: 60_000 });
+    if (result.timedOut || result.exitCode !== 0)
+      throw new PodUnavailable('Could not update the project files.', 'Retry code tools.');
+    return result.output;
+  }
+
+  /** Write what changed in the document into the pod and return the asset paths written for the index. */
   private async writeAll(first: boolean) {
     const host = this.host;
-    if (!host || this.otherWork()) return;
+    if (!host || this.otherWork()) return [];
     const doc = this.session.doc.value;
     const wanted = this.wanted(doc);
     const assets = assetsOf(doc.files);
-    const filesCommand = async (command: string, cwd = this.projectDir) => {
-      const result = await host.run(command, { cwd, timeoutMs: 60_000 });
-      if (result.timedOut || result.exitCode !== 0)
-        throw new PodUnavailable('Could not update the project files.', 'Retry code tools.');
-      return result.output;
-    };
     if (first) {
-      const listed = await filesCommand(
+      const listed = await this.filesCommand(
         `mkdir -p ${q(this.projectDir)} && cd ${q(this.projectDir)} && find . -path ./node_modules -prune -o -path ./.git -prune -o -path ./dist -prune -o -type f -print`,
         host.home,
       );
@@ -603,7 +608,7 @@ export class PodSession {
         .split('\n')
         .map(l => l.trim().replace(/^\.\//, ''))
         .filter(p => p && !wanted.has(p) && !assets[p] && !checkPath(p));
-      if (stale.length) await filesCommand(`rm -f -- ${stale.map(q).join(' ')}`);
+      if (stale.length) await this.filesCommand(`rm -f -- ${stale.map(q).join(' ')}`);
       this.known.clear();
       this.knownAssets.clear();
     }
@@ -618,29 +623,20 @@ export class PodSession {
     }
     const gone = [...this.known.keys()].filter(p => !wanted.has(p));
     if (gone.length) {
-      await filesCommand(`rm -f -- ${gone.map(q).join(' ')}`);
+      await this.filesCommand(`rm -f -- ${gone.map(q).join(' ')}`);
       for (const p of gone) this.known.delete(p);
       if (gone.some(shown)) changed = true;
     }
     const assetsBefore = [...this.knownAssets.keys()].sort().join('\n');
-    const written: string[] = [];
-    for (const asset of Object.values(assets)) {
-      if (this.knownAssets.get(asset.id) === assetSource(asset)) continue;
-      // Contents that are not here are written with the next change.
-      const bytes = await withDeadline(120_000, () => this.session.assets.read(asset));
-      if (!bytes) continue;
-      await host.writeFile(`${this.projectDir}/${asset.id}`, bytes);
-      this.knownAssets.set(asset.id, assetSource(asset));
-      written.push(asset.id);
-    }
+    const { written, missing } = await this.writeAssets(Object.values(assets));
     const goneAssets = [...this.knownAssets.keys()].filter(p => !assets[p]);
     // A text file that took an asset's path was written above: it stays.
     const removed = goneAssets.filter(p => !wanted.has(p));
-    if (removed.length) await filesCommand(`rm -f -- ${removed.map(q).join(' ')}`);
+    if (removed.length) await this.filesCommand(`rm -f -- ${removed.map(q).join(' ')}`);
     for (const p of goneAssets) this.knownAssets.delete(p);
     if ([...this.knownAssets.keys()].sort().join('\n') !== assetsBefore) await this.excludeAssets();
     // On the first sync the index is made again after git init (boot).
-    if (!first) await this.indexAssets(written, goneAssets);
+    if (!first) await this.indexAssets(written, [...goneAssets, ...missing]);
     this.controlsText = wanted.get('src/kit/controls.ts') ?? '';
     if (
       !first &&
@@ -648,6 +644,35 @@ export class PodSession {
     )
       await this.install(false).catch(() => undefined);
     if (!first && changed) this.reloads.value++;
+    return written;
+  }
+
+  /** Leave unavailable assets out of the build, clearing any old bytes from the disk.
+   * Try the read again on each sync so a restored file reaches its original path. */
+  private async writeAssets(assets: AssetMeta[]) {
+    const host = this.host!;
+    const written: string[] = [];
+    const missing: AssetMeta[] = [];
+    for (const asset of assets) {
+      const known = this.knownAssets.get(asset.id);
+      if (known === assetSource(asset)) continue;
+      const bytes = await withDeadline(120_000, () => this.session.assets.read(asset)).catch(
+        () => null,
+      );
+      if (!bytes) {
+        if (!matchesAsset(known, asset)) missing.push(asset);
+        continue;
+      }
+      await host.writeFile(`${this.projectDir}/${asset.id}`, bytes);
+      this.knownAssets.set(asset.id, assetSource(asset));
+      written.push(asset.id);
+    }
+    const paths = missing.map(a => a.id);
+    if (paths.length) {
+      await this.filesCommand(`rm -f -- ${paths.map(q).join(' ')}`);
+      for (const asset of missing) this.knownAssets.set(asset.id, { missing: assetSource(asset) });
+    }
+    return { written, missing: paths };
   }
 
   /**
@@ -1078,7 +1103,7 @@ export class PodSession {
     return files;
   }
 
-  /** The pod's git leaves out the work's stored assets that den-kit wrote (text files under assets/ stay in). */
+  /** The pod's git leaves out the work's stored asset paths (text files under assets/ stay in). */
   private async excludeAssets() {
     // Not before git init: a .git folder made here would keep it from running.
     if (!this.repository) return;
@@ -1139,8 +1164,8 @@ export class PodSession {
       unheld: string[] = [];
     for (const [path, source] of this.knownAssets) {
       const asset = assets[path];
-      if (!asset || assetSource(asset) !== source) continue;
-      if (!indexed.has(path)) unheld.push(path);
+      if (!asset || !matchesAsset(source, asset)) continue;
+      if (typeof source !== 'string' || !indexed.has(path)) unheld.push(path);
       else if (deleted.has(path)) removed.push(path);
       else if (modified.has(path)) changed.push(path);
     }
@@ -1157,7 +1182,7 @@ export class PodSession {
     if (!paths.length) return;
     const host = this.host!;
     const assets = assetsOf(this.session.doc.value.files);
-    const written: string[] = [],
+    const restore: AssetMeta[] = [],
       gone: string[] = [];
     for (const path of paths) {
       const asset = assets[path],
@@ -1166,22 +1191,18 @@ export class PodSession {
         if (known === undefined && !(path in this.session.doc.value.files)) gone.push(path);
         continue;
       }
-      if (known === undefined || assetSource(asset) !== known) continue;
-      const bytes = await this.session.assets.read(asset);
-      if (!bytes) {
-        // Not here: written with the next change, and the project does not hold the work until then.
-        this.knownAssets.delete(path);
-        continue;
-      }
-      await host.writeFile(`${this.projectDir}/${path}`, bytes);
-      written.push(path);
+      if (!matchesAsset(known, asset)) continue;
+      // The command may have left other bytes here, even at a missing asset's path.
+      this.knownAssets.delete(path);
+      restore.push(asset);
     }
+    const { written, missing } = await this.writeAssets(restore);
     if (gone.length)
       await host.run(`rm -f -- ${gone.map(q).join(' ')}`, {
         cwd: this.projectDir,
         timeoutMs: 60_000,
       });
-    await this.indexAssets(written, []);
+    await this.indexAssets(written, missing);
   }
 
   /**
@@ -1291,7 +1312,7 @@ export class PodSession {
     return text === null ? null : Uint8Array.from(atob(text.trim()), c => c.charCodeAt(0));
   }
 
-  /** The project holds `doc`'s files: what den-kit last wrote or read back is theirs, and no command's changes wait to be read. */
+  /** All files match this snapshot, including the sources of unavailable assets, and no command awaits read-back. */
   private holds(doc: PatchDocument): boolean {
     const wanted = this.wanted(doc);
     const assets = Object.values(assetsOf(doc.files));
@@ -1300,7 +1321,7 @@ export class PodSession {
       wanted.size === this.known.size &&
       [...wanted].every(([path, text]) => this.known.get(path) === text) &&
       assets.length === this.knownAssets.size &&
-      assets.every(a => this.knownAssets.get(a.id) === assetSource(a))
+      assets.every(a => matchesAsset(this.knownAssets.get(a.id), a))
     );
   }
 

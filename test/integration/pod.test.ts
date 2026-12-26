@@ -532,6 +532,52 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
     expect(await pod.buildParts(kit.doc.value)).not.toBe('changed');
   }, 300_000);
 
+  it('keeps a refused picture out of builds until the original is restored', async () => {
+    const path = 'assets/backdrop.svg';
+    const bytes = new TextEncoder().encode(svg('blue'));
+    const hash = await sha256(bytes);
+    kit.contents.set(hash, bytes);
+    const asset = {
+      id: path,
+      name: 'backdrop.svg',
+      mime: 'image/svg+xml',
+      bytes: bytes.length,
+      hash,
+    };
+    expect(kit.commit([{ op: 'addAsset', asset }]).ok).toBe(true);
+    expect(await pod.readFile(path)).toBe(svg('blue'));
+
+    kit.contents.delete(hash);
+    await pod.bash(`cat > ${path} <<'EOF'\n${svg('red')}EOF`, { who: 'ai' });
+    const refused = await pod.keepChanges(() => ({ ok: false, message: 'Refused.' }));
+    expect(refused.refused).toBe('Refused.');
+    expect(await pod.readFile(path)).toBeNull();
+    expect(await pod.buildParts(kit.doc.value)).toHaveProperty('index.html');
+    const needsPicture = {
+      name: '_den-kit-check-a1',
+      text: `import picture from '../../${path}'; export default picture;`,
+    };
+    expect(await pod.buildParts(kit.doc.value, needsPicture)).toBeNull();
+
+    await pod.bash(`printf 'not an image' > ${path}`, { who: 'ai' });
+    expect((await keep()).changes).toEqual({});
+    expect(await pod.readFile(path)).toBeNull();
+    kit.contents.set(hash, bytes);
+    const copy = 'assets/another.svg';
+    expect(
+      kit.commit([{ op: 'addAsset', asset: { ...asset, id: copy, name: 'another.svg' } }]).ok,
+    ).toBe(true);
+    expect(await pod.readFile(path)).toBe(svg('blue'));
+    expect(await pod.readFile(copy)).toBe(svg('blue'));
+    expect(await pod.buildParts(kit.doc.value, needsPicture)).toHaveProperty('index.html');
+    expect(
+      kit.commit([
+        { op: 'removeAsset', id: path },
+        { op: 'removeAsset', id: copy },
+      ]).ok,
+    ).toBe(true);
+  }, 120_000);
+
   it("keeps a picture a command changed: its new contents replace the asset's as one step, its source and licence stay, den-kit does not write it again, and undo puts the old contents back", async () => {
     const bytes = new TextEncoder().encode(svg('#00f'));
     const hash = await sha256(bytes);
