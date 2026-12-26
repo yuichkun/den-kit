@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vite-plus/test';
 import { createAccount } from '../../../desktop/account.ts';
+import { accountSettings } from '../../../src/editor/account-settings.ts';
 
 const api = 'https://api.example.com';
 const code = 'a'.repeat(64);
@@ -20,16 +21,22 @@ function setup() {
     rmSync(directory, { recursive: true, force: true });
   });
   const vault = new Map<string, string>();
+  let serial = 0;
   const safeStorage = {
     isAsyncEncryptionAvailable: async () => true,
     getSelectedStorageBackend: () => 'gnome_libsecret' as const,
     async encryptStringAsync(value: string) {
-      const key = 'sealed-' + vault.size;
+      const key = 'sealed-' + serial++;
       vault.set(key, value);
       return Buffer.from(key);
     },
     async decryptStringAsync(bytes: Buffer) {
-      return { result: vault.get(bytes.toString())!, shouldReEncrypt: false };
+      const result = vault.get(bytes.toString());
+      if (result === undefined)
+        throw Error(
+          'Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.',
+        );
+      return { result, shouldReEncrypt: false };
     },
   };
 
@@ -54,7 +61,8 @@ function setup() {
         device_id: device,
         account,
       });
-    if (req.url === api + '/auth/sign-out') return new Response(null, { status: 204 });
+    if (req.url === api + '/auth/sign-out' || req.url === api + '/v1/usage/forget')
+      return new Response(null, { status: 204 });
     if (req.headers.get('authorization') !== 'Bearer ' + token)
       return Response.json({ error: 'not_signed_in' }, { status: 401 });
     return Response.json({ account, device_id: device });
@@ -62,7 +70,15 @@ function setup() {
   vi.stubGlobal('fetch', request);
   const open = (origin = api) =>
     createAccount({ api: origin, directory, safeStorage, openExternal });
-  return { open, openExternal, directory, safeStorage, requests, request };
+  return {
+    open,
+    openExternal,
+    directory,
+    safeStorage,
+    requests,
+    request,
+    replaceKey: () => vault.clear(),
+  };
 }
 
 it('trades only the matching callback with PKCE, restores the session and reuses the device after sign-out', async () => {
@@ -198,4 +214,76 @@ it('does not start sign-in without secure storage', async () => {
   safeStorage.isAsyncEncryptionAvailable = async () => false;
   await expect(open().signIn()).rejects.toThrow();
   expect(openExternal).not.toHaveBeenCalled();
+});
+
+for (const before of ['signed in', 'signed out'])
+  it(`offers a fresh sign-in in Settings after a keychain reset while ${before}`, async () => {
+    const { open, openExternal, replaceKey, requests } = setup();
+    await open().signIn();
+    if (before === 'signed out') await open().signOut();
+    replaceKey();
+    openExternal.mockClear();
+    requests.length = 0;
+
+    const settings = accountSettings(open());
+    await settings.run('check');
+    expect(settings.error).toBe('');
+    expect(settings.info).toEqual(signedOut);
+    expect(requests).toHaveLength(0);
+    await settings.run('sign-in');
+    expect(settings.error).toBe('');
+    expect(settings.info?.signedIn).toBe(true);
+    expect(openExternal).toHaveBeenCalledOnce();
+    expect(new URLSearchParams(await requests[0].text()).has('device_id')).toBe(false);
+    expect((await open().state()).signedIn).toBe(true);
+    await settings.run('sign-out');
+    expect(await open().state()).toEqual(signedOut);
+  });
+
+it('can request deletion of usage data before checking the account after a keychain reset', async () => {
+  const { open, replaceKey, requests } = setup();
+  await open().signIn();
+  replaceKey();
+  const body = JSON.stringify({ install: crypto.randomUUID() });
+  const response = await open().fetch('/v1/usage/forget', { method: 'POST', body });
+  expect(response.status).toBe(204);
+  const sent = requests.at(-1)!;
+  expect(sent.headers.has('authorization')).toBe(false);
+  expect(await sent.text()).toBe(body);
+});
+
+it('ignores unreadable text and device IDs sealed for another service', async () => {
+  const { open, safeStorage, requests } = setup();
+  await open().signIn();
+  vi.spyOn(safeStorage, 'decryptStringAsync')
+    .mockResolvedValueOnce({ result: 'not JSON', shouldReEncrypt: false })
+    .mockResolvedValueOnce({
+      result: JSON.stringify({ api: 'https://other.example.org', value: device }),
+      shouldReEncrypt: false,
+    });
+  expect(await open().state()).toEqual(signedOut);
+  await open().signIn();
+  expect(new URLSearchParams(await requests.at(-1)!.text()).has('device_id')).toBe(false);
+});
+
+it('preserves the session and device when the keychain is locked or reports an unknown error', async () => {
+  const { open, safeStorage, request, openExternal, directory } = setup();
+  await open().signIn();
+  const file = join(directory, readdirSync(directory)[0]);
+  const saved = readFileSync(file);
+  const decrypt = vi.spyOn(safeStorage, 'decryptStringAsync');
+  for (const message of [
+    'safeStorage.decryptStringAsync is temporarily unavailable. Please try again.',
+    'Access denied',
+  ]) {
+    decrypt.mockRejectedValue(Error(message));
+    await expect(open().state()).rejects.toThrow('Could not open the saved account.');
+    await expect(open().signOut()).rejects.toThrow();
+    await expect(open().signIn()).rejects.toThrow();
+  }
+  expect(request).toHaveBeenCalledOnce();
+  expect(openExternal).toHaveBeenCalledOnce();
+  expect(readFileSync(file)).toEqual(saved);
+  decrypt.mockRestore();
+  expect((await open().state()).signedIn).toBe(true);
 });
