@@ -378,7 +378,7 @@ describe('code on a part’s face or the clipboard', () => {
   }
 
   for (const route of ['paste', 'My parts']) {
-    it.each(['same work', 'empty work', 'name taken'])(
+    it.each(['same work', 'empty work', 'text assets only', 'name taken'])(
       'keeps the source and the existing code on ' + route + ' into %s',
       async where => {
         const s = makeSession(memoryStorage());
@@ -387,6 +387,9 @@ describe('code on a part’s face or the clipboard', () => {
         if (!entry) expect(copySelection(s, [id])).toBe(true);
         if (where !== 'same work') s.loadStarter('pad');
         if (where === 'name taken') insert(s, 'export default 2;');
+        const asset = 'assets/curve.json';
+        if (where === 'text assets only')
+          expect(s.commit([{ op: 'setProjectFiles', files: { [asset]: '[1,2]' } }]).ok).toBe(true);
         const before = s.doc.value;
         const place = () => (entry ? s.placeMyPart(entry).ok : paste(s));
         expect(await place()).toBe(true);
@@ -394,7 +397,13 @@ describe('code on a part’s face or the clipboard', () => {
         expect(code(s).at(-1)).toBe(name);
         expect(s.doc.value.files[partPath(name)]).toEqual({ text: source });
         expect(s.doc.value.files['package.json']).toBeDefined();
-        if (where !== 'empty work') expect(s.doc.value.files[path]).toEqual(before.files[path]);
+        if (where === 'text assets only') {
+          expect(s.doc.value.files[asset]).toEqual(before.files[asset]);
+          expect(s.doc.value.files['src/main.ts']).toBeDefined();
+          expect(s.doc.value.files['src/kit/index.ts']).toBeDefined();
+        }
+        if (where === 'same work' || where === 'name taken')
+          expect(s.doc.value.files[path]).toEqual(before.files[path]);
         if (entry) expect(s.myPartStatus('screen').changedHere).toBe(false);
         expect(await place()).toBe(true);
         expect(code(s).slice(-2)).toEqual([name, name]);

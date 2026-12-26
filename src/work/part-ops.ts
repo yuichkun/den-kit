@@ -8,7 +8,7 @@ import { fail } from './op-error.ts';
 import type { ResolvedOp } from './ops.ts';
 import { checkFace } from './face.ts';
 import { assetFile, assetsOf, checkAsset } from './ui.ts';
-import { usesOfAsset } from './asset-uses.ts';
+import { workAssetUses } from './asset-uses.ts';
 import { checkBundle, extractBundle, type PartBundle } from './library.ts';
 import { faceLayers, placeCode } from './part-code.ts';
 import {
@@ -1107,13 +1107,14 @@ function addAssets(
   bundle: PartBundle,
   update?: { part: string; earlier: ReadonlySet<string> },
 ) {
+  let uses: Map<string, string[]> | undefined;
   for (const asset of Object.values(bundle.assets ?? {}).sort(byId)) {
     const file = assetFile(checkAsset(asset));
     const here = draft.doc.files[asset.id];
     if (here && JSON.stringify(here) === JSON.stringify(file)) continue;
     if (here) {
       const others = update?.earlier.has(asset.id)
-        ? usesOfAsset(draft.doc, asset.id, update.part)
+        ? ((uses ??= workAssetUses(draft.doc, update.part)).get(asset.id) ?? [])
         : null;
       if (!others || others.length)
         fail(

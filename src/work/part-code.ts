@@ -36,7 +36,8 @@ export function codePath(files: Readonly<Record<string, unknown>>, name: string)
 function references(path: string, text: string) {
   const imports = new Set<string>(),
     assets = new Set<string>();
-  if (!/\.[cm]?[jt]sx?$/.test(path)) return { imports, assets };
+  let dynamicAssets = false;
+  if (!/\.[cm]?[jt]sx?$/.test(path)) return { imports, assets, dynamicAssets };
   const tree = parse(text, {
     sourceType: 'module',
     plugins: path.endsWith('x') ? ['typescript', 'jsx'] : ['typescript'],
@@ -57,11 +58,12 @@ function references(path: string, text: string) {
       node.callee.object.type === 'Identifier' &&
       node.callee.object.name === 'kit' &&
       node.callee.property.type === 'Identifier' &&
-      node.callee.property.name === 'asset' &&
-      node.arguments[0]?.type === 'StringLiteral' &&
-      node.arguments[0].value.startsWith('assets/')
-    )
-      assets.add(node.arguments[0].value);
+      node.callee.property.name === 'asset'
+    ) {
+      const arg = node.arguments[0];
+      if (arg?.type !== 'StringLiteral') dynamicAssets = true;
+      else if (arg.value.startsWith('assets/')) assets.add(arg.value);
+    }
     for (const value of Object.values(node)) {
       if (Array.isArray(value)) {
         for (const item of value) if (item?.type) visit(item);
@@ -69,7 +71,7 @@ function references(path: string, text: string) {
     }
   };
   visit(tree.program);
-  return { imports, assets };
+  return { imports, assets, dynamicAssets };
 }
 
 function localPath(from: string, specifier: string) {
@@ -120,6 +122,7 @@ export function collectCode(files: Files, layers: Layers, packages?: Record<stri
   const code: PartCode = { files: {}, dependencies: {} };
   const pending = new Set<string>();
   let problem: string | undefined;
+  let dynamicAssets = false;
   for (const name of names) {
     const path = codePath(files, name);
     if (isText(files[path])) pending.add(path);
@@ -145,6 +148,7 @@ export function collectCode(files: Files, layers: Layers, packages?: Record<stri
       problem ??= `Check the code in "${path}" before copying it.`;
       continue;
     }
+    dynamicAssets ||= refs.dynamicAssets;
     for (const asset of refs.assets) pending.add(asset);
     for (const spec of refs.imports) {
       if (spec.startsWith('.')) {
@@ -177,7 +181,7 @@ export function collectCode(files: Files, layers: Layers, packages?: Record<stri
       }
     }
   }
-  return { code: names.size ? code : undefined, assets, problem };
+  return { code: names.size ? code : undefined, assets, dynamicAssets, problem };
 }
 
 /** A My parts file can supply only the files and package versions those faces use. */

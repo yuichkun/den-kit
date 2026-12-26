@@ -3,7 +3,7 @@
 // den-kit writes from the patch on every change: src/kit/controls.ts, the
 // controls a part can read and move, with their ranges and the values a
 // double-click returns them to, as code (so a wrong id is a type error).
-import { GENERATED_FILES, textFiles, type WorkFile } from '../work/files.ts';
+import { ASSETS, GENERATED_FILES, textFiles, type WorkFile } from '../work/files.ts';
 import type { Intent } from '../work/ops.ts';
 import type { PartCode } from '../work/part-code.ts';
 import type { Parameter } from '../work/parameters.ts';
@@ -27,6 +27,11 @@ export function templateFiles(): Record<string, string> {
   return files;
 }
 
+/** Text assets can belong to a work before it has a code project. */
+export function hasProject(sources: Readonly<Record<string, string>>): boolean {
+  return Object.keys(sources).some(path => !path.startsWith(ASSETS));
+}
+
 /**
  * Files to put in a work: while the work has no sources yet, the template comes
  * with them (a part never arrives without the project that shows it).
@@ -35,7 +40,7 @@ export function withTemplate(
   work: Readonly<Record<string, WorkFile>>,
   files: Record<string, string | null>,
 ): Record<string, string | null> {
-  return Object.keys(textFiles(work)).length ? files : { ...templateFiles(), ...files };
+  return hasProject(textFiles(work)) ? files : { ...templateFiles(), ...files };
 }
 
 export function codeProject(work: Readonly<Record<string, WorkFile>>, code?: PartCode): Intent[] {
