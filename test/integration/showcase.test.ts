@@ -451,6 +451,33 @@ describe('each work does what its controls say', () => {
     expect(rms(r!, 0.415, 0.455)).toBeGreaterThan(5 * rms(r!, 0.29, 0.33)); // not at the left head's time
   }, 60000);
 
+  it('Echo Line: both heads echo either input equally and the dry sound stays on its side', async () => {
+    const doc = turned(build('tapeecho'), [
+      ['thiss', 'value', false],
+      ['kwow', 'value', 0],
+    ]);
+    // Three clicks before the first repeat: left, right, then the same sound on both.
+    const [left, right] = click(1, 0.12);
+    const [hit] = click(0.01, 0);
+    left.set(hit, 0.02 * SR);
+    right.set(hit, 0.07 * SR);
+    const [l, r] = await render(doc, { seconds: 1, input: [left, right] });
+    expect(rms(l, 0.02, 0.03)).toBeGreaterThan(0.01);
+    expect(rms(r, 0.02, 0.03)).toBe(0);
+    expect(rms(l, 0.07, 0.08)).toBe(0);
+    expect(rms(r, 0.07, 0.08)).toBeGreaterThan(0.01);
+    for (const [head, delay] of [
+      [l, 0.32],
+      [r, 0.48],
+    ] as const) {
+      const echo = (at: number) => rms(head, delay + at, delay + at + 0.01);
+      note(`tapeecho: ${delay} s head L ${echo(0.02)} R ${echo(0.07)} both ${echo(0.12)}`);
+      expect(echo(0.02)).toBeGreaterThan(0.01);
+      expect(echo(0.07)).toBeCloseTo(echo(0.02), 4);
+      expect(echo(0.12)).toBeCloseTo(0.132, 3); // The level with the same click on both inputs.
+    }
+  }, 60000);
+
   it('Echo Line: every setting is a part of the line to take hold of, and each part sets its own', async () => {
     const doc = build('tapeecho');
     const ranges: Record<string, [number, number, boolean]> = {};
