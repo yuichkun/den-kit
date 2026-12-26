@@ -531,7 +531,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
   /** Resolve a local-only choice against the confirmed answer at the instant
    * saving starts. An account switch during storage follows the same guard as
    * a switch edit. Applying local restrictions can only remove permissions. */
-  async function save(choice?: DataChoice) {
+  async function save(choice?: DataChoice, edited?: DataKind) {
     await loaded;
     start();
     let given: DataChoice;
@@ -540,6 +540,12 @@ export function pageConsent(parts: ConsentParts): PageConsent {
         usage: choice.usage && offers('usage'),
         crashes: choice.crashes && offers('crashes'),
       };
+      if (edited) {
+        // Settings shows what can be sent right now. A temporary pause on the
+        // other switch is not an opt-out or a request to delete past records.
+        const saved = inForce(kept)?.answer;
+        for (const kind of DATA_KINDS) if (kind !== edited) given[kind] = saved?.[kind] ?? false;
+      }
     } else {
       if (!confirmed || !kept.accountScope || kept.account?.is !== 'read' || !kept.heldOff?.length)
         throw new Error('Check the current account before applying these choices.');
@@ -575,7 +581,7 @@ export function pageConsent(parts: ConsentParts): PageConsent {
       if (!inForce(kept)) await Promise.race([firstLook(), sleep(WAIT.accountMs)]);
       return visible(kept);
     },
-    set: choice => save(choice),
+    set: save,
     applyLocalOff: () => save(),
     async told() {
       await loaded;

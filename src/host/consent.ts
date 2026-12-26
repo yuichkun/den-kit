@@ -86,9 +86,10 @@ export interface Consent {
    * The person's answer, to den-kit's question or changed in Settings. While they are signed in it becomes
    * their account's answer. Turning usage data off deletes what waits on this device and has what was sent
    * deleted; turning it on again starts with a new ID. It rejects when the host cannot keep the answer: the
-   * answer before stays in force.
+   * answer before stays in force. Settings supplies the switch that was edited because the
+   * other switch can be temporarily off while the host is checking the account.
    */
-  set(choice: DataChoice): Promise<void>;
+  set(choice: DataChoice, edited?: DataKind): Promise<void>;
   /** Apply local opt-outs to the confirmed account, without enabling any kind. */
   applyLocalOff?(): Promise<void>;
   /** The person has seen the notices about an unconfirmed change or what the account turned on. */

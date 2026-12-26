@@ -107,6 +107,14 @@ describe("the host's answer on den-kit's screens", () => {
     expect(view).toMatchObject({ busy: false, failed: false, canApplyLocalOff: false });
   });
 
+  it('identifies the single switch edited in Settings while the other one is paused', async () => {
+    const { consent } = host({ ...on, of: 'account', checking: true, usage: null });
+    const view = dataConsent(consent);
+    await settled();
+    expect(await view.setKind('crashes', true)).toBe(true);
+    expect(consent.set).toHaveBeenCalledWith({ usage: false, crashes: true }, 'crashes');
+  });
+
   it('only applies local opt-outs to a confirmed account with no pending changes', async () => {
     const { consent, change } = host(local);
     consent.applyLocalOff = vi.fn(async () => {});

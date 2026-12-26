@@ -406,6 +406,46 @@ describe('with an account', () => {
   for (const kind of ['usage', 'crashes'] as const) {
     const on = { ...no, [kind]: true };
 
+    for (const changed of [false, true])
+      it(`edits only ${kind} while both switches are paused and the account ${changed ? 'changes' : 'stays the same'}`, async () => {
+        const { open, api } = device();
+        const page = open();
+        await page.consent.set(no);
+        api.state.signedIn = true;
+        api.state.consent = answer(true, true);
+        await page.account.state();
+        await settle();
+        const run = await page.consent.run();
+        expect(run).not.toBeNull();
+        const reply = hold(api, 'GET');
+        await page.account.state();
+        await settle();
+        expect(await page.consent.state()).toMatchObject({
+          checking: true,
+          usage: null,
+          crashes: false,
+        });
+        await page.consent.set(on, kind);
+        await settle();
+        expect(await page.consent.run()).toBeNull();
+        expect(page.crashes.at(-1)).toBe(false);
+        expect(api.to('/v1/usage/forget')).toEqual([]);
+        if (changed) {
+          api.state.consent = on;
+          api.state.updatedAt++;
+        }
+        reply(200, { consent: { ...api.state.consent, updated_at: api.state.updatedAt } });
+        await settle();
+        const expected = changed ? on : answer(true, true);
+        expect(api.state.consent).toEqual(expected);
+        expect(api.to('/v1/consent', 'PUT').map(request => request.body.consent)).toEqual(
+          changed ? [] : [expected],
+        );
+        expect(page.crashes.at(-1)).toBe(expected.crashes);
+        expect((await page.consent.run())?.install).toBe(expected.usage ? run!.install : undefined);
+        expect(api.to('/v1/usage/forget')).toHaveLength(expected.usage ? 0 : 1);
+      });
+
     for (const cause of ['another sign-in', 'a write conflict'] as const)
       it(`suspends account-only ${kind} during and after a failed recheck following ${cause}`, async () => {
         const { open, api, time } = device();

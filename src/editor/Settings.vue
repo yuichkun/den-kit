@@ -83,10 +83,11 @@ const copied = ref<'' | 'done' | 'failed'>('');
 watch(install, () => (copied.value = ''));
 async function setData(kind: DataKind, box: HTMLInputElement) {
   const on = box.checked;
-  if (!(await props.data!.set({ ...choice.value, [kind]: on }))) {
-    box.checked = choice.value[kind];
-    return;
-  }
+  const saved = await props.data!.setKind(kind, on);
+  // The browser toggles first. A successful edit can still be paused while
+  // the account is checked, in which case the displayed choice hasn't changed.
+  box.checked = choice.value[kind];
+  if (!saved) return;
   // Turning usage data on is recorded as the run begins, and its records are gone once it is off.
   if (kind === 'crashes') session.usage?.event('settings.change', { item: kind, on });
 }

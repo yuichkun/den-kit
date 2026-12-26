@@ -60,6 +60,8 @@ export function dataConsent(consent: Consent) {
     /** The last answer could not be kept. */
     failed: false,
     set: (choice: DataChoice) => save(() => consent.set(choice)),
+    setKind: (kind: DataKind, on: boolean): Promise<boolean> =>
+      save(() => consent.set({ ...dataChoice(view.state), [kind]: on }, kind)),
     get canApplyLocalOff(): boolean {
       const state = this.state;
       return (
