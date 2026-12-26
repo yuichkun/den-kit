@@ -324,6 +324,25 @@ describe('a change to the work', () => {
     ]);
   });
 
+  it.each([false, true])('records one edit for a long press (flush during press: %s)', flush => {
+    const { usage, commit, clear, named, session } = setup();
+    usage.begin(run());
+    commit([{ op: 'addNode', node: { id: 'hold', type: 'ui.button' } }]);
+    clear();
+    const press = (value: boolean) =>
+      commit([{ op: 'setValue', node: 'hold', port: 'value', value }], { gesture: 'press' });
+    press(true);
+    vi.advanceTimersByTime(2000);
+    expect(named('edit')).toHaveLength(0);
+    if (flush) usage.flush();
+    press(false);
+    session.undo();
+    expect(named('edit')).toHaveLength(1);
+    const edit = named('edit')[0]!;
+    if (!flush) expect(edit.ms).toBe(2000);
+    expect(named('undo')[0]!.props?.of).toBe(edit.seq);
+  });
+
   it('ends a drag when another change, an undo or the close of the work comes first', () => {
     const { usage, commit, clear, named, session } = setup();
     usage.begin(run());

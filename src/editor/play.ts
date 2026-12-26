@@ -1,6 +1,7 @@
 // Playing the plugin: a control moved on the plugin (by hand, or by a canvas or
 // code part, which is then its author) becomes a commit like any other edit. One
 // drag, one press on a canvas, is one gesture, so one ⌘Z takes it back.
+import { randomId } from '../work/schema.ts';
 import type { KitSession } from './session.ts';
 
 export function controlWriter(session: KitSession) {
@@ -15,7 +16,7 @@ export function controlWriter(session: KitSession) {
     const n = session.doc.value.nodes[id];
     if (!n) return;
     // A canvas names its gesture (one press may move several controls); a widget's gesture is its own.
-    const key = gesture ?? gestures.get(id) ?? `panel-${id}-${Date.now()}`;
+    const key = gesture ?? gestures.get(id) ?? randomId(`panel-${id}`);
     if (!gesture) gestures.set(id, key);
     const r = session.commit(
       Object.entries(values).map(([port, value]) => ({
