@@ -150,9 +150,11 @@ function idbRecords(
   let asked = 0;
   /** This page among the windows that write records (`Asked`). */
   const by = Math.random().toString(36).slice(2);
-  let stamped = 0;
-  /** When a write is asked for: after this page's writes before it, and as the clock says among other pages'. */
-  const stamp = (): Asked => ({ at: (stamped = Math.max(Date.now(), stamped + 1)), by });
+  /** A write follows every write of this key the page has read or asked for, even if the clock goes back. */
+  const next = new Map<string, number>();
+  const advance = (key: string, at: number) => {
+    if (at >= (next.get(key) ?? 0)) next.set(key, at + 1);
+  };
   /** Keeps `left` in `where` (`leaving.saved` or `leaving.letGo`) as an entry of its own (committed at once). */
   const leave = (where: IDBDatabase, key: string, left: Left): IDBTransaction => {
     const { tx, records: s } = records('readwrite', where);
@@ -182,7 +184,9 @@ function idbRecords(
     let newest: Left | undefined;
     for (const found of (await Promise.all(lists)).flat())
       if (!newest || earlier(newest, found)) newest = found;
-    return typeof newest?.value === 'string' ? newest.value : null;
+    if (typeof newest?.value !== 'string') return null;
+    advance(key, newest.at);
+    return newest.value;
   };
   return {
     async read(key) {
@@ -200,7 +204,8 @@ function idbRecords(
     },
     async write(key, value) {
       const turn = ++asked;
-      const when = stamp();
+      const when = { at: Math.max(Date.now(), next.get(key) ?? 0), by };
+      advance(key, when.at);
       last.set(key, turn);
       // Once the page went away, in `leaving.saved`, where no write is on its way to wait for.
       if (gone && leaving) {

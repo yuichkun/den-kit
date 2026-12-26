@@ -624,6 +624,70 @@ describe("the development host's storage", () => {
     expect(await browserStorage(local(), factory).keys('den-kit:')).toEqual([PARTS]);
   });
 
+  it('keeps edits made after the clock goes back across visits', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const { factory, lefts } = database();
+    const visit = async (name: string) => {
+      const page = new EventTarget();
+      const storage = browserStorage(local(), factory, page);
+      const opened = await storage.read(WORK);
+      await storage.write(WORK, name);
+      expect(lefts(WORK)).toHaveLength(0);
+      page.dispatchEvent(new Event('pagehide'));
+      await storage.write(WORK, name);
+      return opened;
+    };
+    await visit('first');
+    clock.mockReturnValue(Date.now() - 9 * 3_600_000);
+    expect(await visit('second')).toBe('first');
+    expect(await visit('third')).toBe('second');
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('third');
+  });
+
+  it('keeps a change made on leaving even after reading a work let go before the clock went back', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const { factory, hold, left } = database();
+    const first = new EventTarget();
+    const a = browserStorage(local(), factory, first);
+    await a.keys('den-kit:');
+    const release = hold(RECORDS_DB);
+    const pending = a.write(WORK, 'on its way');
+    await settle();
+    first.dispatchEvent(new Event('pagehide'));
+    await pending;
+    release();
+
+    clock.mockReturnValue(Date.now() - 9 * 3_600_000);
+    const second = new EventTarget();
+    const b = browserStorage(local(), factory, second);
+    expect(await b.read(WORK)).toBe('on its way');
+    expect(left(WORK)).toBe('on its way');
+    second.dispatchEvent(new Event('pagehide'));
+    await b.write(WORK, 'last edit');
+    expect(await browserStorage(local(), factory).read(WORK)).toBe('last edit');
+  });
+
+  it('reading a work dated ahead does not put My parts ahead of another window’s next save', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const { factory } = database();
+    const first = new EventTarget();
+    const storage = browserStorage(local(), factory, first);
+    await storage.keys('den-kit:');
+    first.dispatchEvent(new Event('pagehide'));
+    await storage.write(WORK, 'work');
+
+    clock.mockReturnValue(Date.now() - 9 * 3_600_000);
+    const page = new EventTarget();
+    const a = browserStorage(local(), factory, page);
+    const b = browserStorage(local(), factory);
+    expect(await a.read(WORK)).toBe('work');
+    page.dispatchEvent(new Event('pagehide'));
+    await a.write(PARTS, 'earlier');
+    clock.mockReturnValue(Date.now() + 1000);
+    await b.write(PARTS, 'later');
+    expect(await browserStorage(local(), factory).read(PARTS)).toBe('later');
+  });
+
   it('writes asked for at the same time in two windows keep entries of their own, in one order everywhere', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_000);
     const random = vi.spyOn(Math, 'random');
