@@ -1626,6 +1626,11 @@ export class KitSession {
     }
   }
 
+  private compileFailed(message: string) {
+    this.compile.value = { is: 'error', message };
+    if (this.soundStopped.value) this.engine.cancelResume();
+  }
+
   private async compileAndLoad(): Promise<Artifact | null> {
     const compiler = this.compiler;
     // Each slot's resident holds what its sound needs: a sound's length is known once it is decoded.
@@ -1641,7 +1646,7 @@ export class KitSession {
       this.compileIssues.value = [];
       const blocking = generated.issues.filter(i => i.severity === 'error');
       if (blocking.length) {
-        this.compile.value = { is: 'error', message: blocking[0]!.message };
+        this.compileFailed(blocking[0]!.message);
         this.usage?.event('sound.compile', compileFacts(doc, generated, 'error', generated.issues));
       } else {
         this.compile.value = { is: 'empty' };
@@ -1693,10 +1698,7 @@ export class KitSession {
         return null;
       }
       if (this.generated.value.hash !== generated.hash) return null;
-      this.compile.value = {
-        is: 'error',
-        message: error instanceof Error ? error.message : String(error),
-      };
+      this.compileFailed(error instanceof Error ? error.message : String(error));
       this.compileIssues.value = error instanceof CompileFailure ? error.issues : [];
       return null;
     }

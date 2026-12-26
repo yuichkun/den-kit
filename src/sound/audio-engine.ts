@@ -676,6 +676,13 @@ export class AudioEngine {
     this.retire(waiting);
   }
 
+  /** Stop waiting for a matching compile without interrupting a sound that is playing or loading. */
+  cancelResume() {
+    if (typeof this.stopped !== 'object') return;
+    this.discardWaiting();
+    this.retireWork();
+  }
+
   /** Drop pending loads. Replace the work's context before the next sound starts, even after an empty patch. */
   unload(nextWork?: Pick<Generated, 'hash' | 'codeboxes'>) {
     this.loadSerial++;
@@ -1089,7 +1096,7 @@ export class AudioEngine {
   /** The output `panic` stopped sounds again. */
   resume() {
     if (!this.stopped) return;
-    this.discardWaiting();
+    this.cancelResume();
     this.stopped = false;
     this.setVolume(this.volume);
     this.events.stopped?.(false);
