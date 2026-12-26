@@ -7,9 +7,10 @@
 // - Voice In / Voice Mix replicate den's createInstrument loop (voice controls,
 //   deferred retrigger, CC120 capture, release at block end), except that the reset
 //   event frees no voice: it has no order among the notes of its audio block, so a
-//   CC120 sent among them does (`silence` in audio-engine.ts). Unless a patch drives
-//   done, a voice waits for its note-gated Samplers to finish releasing. A
-//   note that starts on a voice that is still audible (a mono retrigger, a reused or
+//   CC120 sent among them does (`silence` in audio-engine.ts). A voice waits for
+//   every wired done gate on a live Voice Mix. With none wired, it waits for its
+//   note-gated Samplers to finish releasing.
+// - A note that starts on a voice that is still audible (a mono retrigger, a reused or
 //   stolen poly voice) waits while the voice fades out, keeping the old note's gate,
 //   pitch and velocity; then the voice restarts as in den and fades in
 //   (RETRIGGER_FADE) when fade is on. With fade off, every voice starts at once as in den.
@@ -817,11 +818,13 @@ export function generate(
                     `voiceFade.write(n * 4 + 3, select(clear, f32(0), voiceFade.read(n * 4 + 3).max(${input}.abs())));`,
                   );
               }
-              if (!done && edgesInto(doc, m, 'done').some(e => live(e.from.node)))
-                done = inputExpr(mixNode, donePort!, 'voice');
+              if (edgesInto(doc, m, 'done').some(e => live(e.from.node))) {
+                const mixDone = inputExpr(mixNode, donePort!, 'voice');
+                done = done === null ? mixDone : `${done}.and(${mixDone})`;
+              }
             }
             writeHistories('voice');
-            if (!done) {
+            if (done === null) {
               done = 'gate.not()';
               for (const [id, input] of samplerGates) {
                 const name = jsName(id);
