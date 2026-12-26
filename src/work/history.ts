@@ -270,8 +270,8 @@ export class History {
     // The earliest step that needs each operation also takes its prerequisites.
     // Plan this before applying anything, so a refused undo changes no history.
     const left = new Map<number, number>();
-    // A temporary cable can disappear with its source only if its creation
-    // and removal are both undone. Decide after following all dependencies.
+    // Pair connections and disconnections by operation index. Cable IDs can be reused.
+    // A temporary cable can disappear with its source if both ends are undone.
     const pairs: Array<{ add: number; remove: number; host: number }> = [];
     const keep = (i: number, host: number) => {
       if (left.has(i) && left.get(i)! <= host) return;
@@ -314,11 +314,13 @@ export class History {
       keep(i, host);
     }
     for (const { add, remove, host } of pairs) {
-      const from = left.get(add);
       const to = left.get(remove);
-      // A disconnect must never outlive the operation that created its cable.
+      // Keeping a disconnect requires its connection. Conversely, once both
+      // the connection and the edit dropping its port are kept, the cable
+      // must be gone, even if a later step also needs its ID free.
       if (to !== undefined) keep(add, to);
-      else if (from !== undefined) keep(remove, Math.max(from, host));
+      const from = left.get(add);
+      if (from !== undefined) keep(remove, Math.max(from, host));
     }
     const undone = tx.ops.filter((_, i) => !left.has(i));
     const inverse = undone.map(invert).reverse();
@@ -426,32 +428,29 @@ export class History {
 }
 
 /** Replay the stack edits in time order, remembering the layers before each
- * surviving step. Keep absent layers in the sequence until replay determines
+ * change of order. Keep absent layers in the sequence until replay determines
  * which controls are visible. A later undo can bring several of them back. */
 function splitOrders(stack: Transaction[], tx: Transaction, left: Map<number, number>) {
   const before = new Map<Transaction, string[]>();
   const first = tx.ops.findIndex(op => op.op === 'setUi' && op.field === 'order');
   const start = tx.ops[first];
   if (start?.op !== 'setUi') return before;
-  const since = stampsOf(tx)[first]!;
+  const revisions = stampsOf(tx);
+  const since = revisions[first]!;
   const timeline = stack
     .flatMap(step => {
       const stamps = stampsOf(step);
       return step.ops.flatMap((op, i) => {
         const stamp = stamps[i]!;
-        if (stamp < since) return [];
-        // Only an actual layer edit can advance a later step's place in this timeline.
-        if (step === tx && (op.op !== 'setUi' || op.field !== 'order')) return [];
+        if (stamp < since || op.op !== 'setUi' || op.field !== 'order') return [];
         const owner = step === tx ? stack[left.get(i) ?? -1] : step;
-        return [{ op, stamp, owner }];
+        return [{ to: op.to as string[], stamp, owner }];
       });
     })
     .sort((a, b) => a.stamp - b.stamp);
   let order = tx.carriedOrder ?? (start.from as string[]);
-  for (const { op, owner } of timeline) {
+  for (const { to, owner } of timeline) {
     if (owner && !before.has(owner)) before.set(owner, order);
-    if (op.op !== 'setUi' || op.field !== 'order') continue;
-    const to = op.to as string[];
     // A control can survive even when its order edit belongs to the undone step.
     order = [...new Set([...order, ...to])];
     if (owner) {
@@ -461,6 +460,24 @@ function splitOrders(stack: Transaction[], tx: Transaction, left: Map<number, nu
     }
   }
   before.set(tx, order);
+  // Undoing a carried removal can bring a layer back without an order edit.
+  // Its slot is the one left after undoing the next step that changes the order.
+  const restores = new Set<number>();
+  for (const [i, host] of left) {
+    if (revisions[i]! < since) continue;
+    const op = tx.ops[i]!;
+    if (
+      (op.op === 'removeNode' && op.node.panel) ||
+      (op.op === 'setField' && op.field === 'panel' && !op.to) ||
+      op.op === 'removeElement'
+    )
+      restores.add(host);
+  }
+  for (let i = stack.length - 2; i >= 0; i--) {
+    const step = stack[i]!;
+    order = before.get(step) ?? order;
+    if (restores.has(i)) before.set(step, order);
+  }
   return before;
 }
 

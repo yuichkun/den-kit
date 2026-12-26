@@ -238,8 +238,8 @@ export default defineSubgraph(() => ({
   const panel = { x: 12, y: 16, w: 128, h: 128 };
   type Step = Intent | ((s: KitSession) => Intent[]);
   const knob =
-    (node: string, port: string, publish = true): Step =>
-    s =>
+    (node: string, port: string, publish = true) =>
+    (s: KitSession) =>
       controlFor(s.doc.value, catalog, { node, port, publish }).intents;
   const published =
     (id: string, type: string, port: string): Step =>
@@ -253,6 +253,23 @@ export default defineSubgraph(() => ({
   const filter = published('filter2', 'den.filter', 'resonance');
   const place = (node: string): Intent => ({ op: 'move', node, pos: { x: 0, y: 342 } });
   type Scenario = { setup?: Step; request: Step[]; edit: Step; finish?: Intent };
+  const replaceAmount = {
+    setup: () => [
+      box,
+      codeboxInput('amount'),
+      {
+        op: 'connect',
+        from: { node: 'filter1', port: 'out' },
+        to: { node: 'box1', port: 'amount' },
+      },
+    ],
+    request: [
+      { ...mix, renames: { inputs: { amount: 'mix' } } },
+      { op: 'disconnectInput', to: oldInput },
+      input,
+    ],
+    edit: knob('box1', 'level'),
+  } satisfies Scenario;
   const scenarios: Record<string, Scenario> = {
     'publish the input of a new module': { request: [drive], edit: knob('drive1', 'gain') },
     'publish a new module’s input after the request placed it': {
@@ -294,23 +311,8 @@ export default defineSubgraph(() => ({
       request: [{ op: 'disconnectInput', to: oldInput }, input],
       edit: knob('box1', 'level'),
     },
-    'publish a codebox input after renaming, disconnecting and replacing its predecessor': {
-      setup: () => [
-        box,
-        codeboxInput('amount'),
-        {
-          op: 'connect',
-          from: { node: 'filter1', port: 'out' },
-          to: { node: 'box1', port: 'amount' },
-        },
-      ],
-      request: [
-        { ...mix, renames: { inputs: { amount: 'mix' } } },
-        { op: 'disconnectInput', to: oldInput },
-        input,
-      ],
-      edit: knob('box1', 'level'),
-    },
+    'publish a codebox input after renaming, disconnecting and replacing its predecessor':
+      replaceAmount,
     'republish a renamed codebox input after removing its old knob': {
       setup: () => [
         box,
@@ -454,6 +456,62 @@ export default defineSubgraph(() => ({
     expect(reopened.doc.value).toEqual(s.doc.value);
     expect(reopened.commit([{ op: 'addNode', node: { type: 'kit.gain' } }]).ok).toBe(true);
   }
+
+  it.each(['new id', 'reuse id', 'reuse id twice'])(
+    'undoes separate cables after publishing a replacement input (%s)',
+    async mode => {
+      const storage = memoryStorage();
+      const s = session(storage);
+      s.restore('bass');
+      const snapshot = () => ({ ...s.doc.value, revision: 0 });
+      const ai = { author: { kind: 'ai-llm', take: 'rq' }, group: 'rq' } as const;
+      expect(s.commit(replaceAmount.setup()).ok).toBe(true);
+      const start = snapshot();
+      expect(start.edges.e14?.to).toEqual({ node: 'box1', port: 'amount' });
+      for (const step of replaceAmount.request) expect(s.commit([step], ai).ok).toBe(true);
+      expect(s.commit(replaceAmount.edit(s)).ok).toBe(true);
+      const afterPublish = snapshot();
+      const from = { node: 'osc1', port: 'out' };
+      const to = { node: 'filter1', port: 'resonance' };
+      const cable: Intent = { op: 'connect', from, to };
+      if (mode === 'new id') cable.id = 'independent';
+      expect(s.commit([cable]).ok).toBe(true);
+      expect(s.doc.value.edges[cable.id ?? 'e14']).toMatchObject({ from, to });
+      const edits = [snapshot()];
+      if (mode === 'reuse id twice') {
+        expect(s.commit([{ op: 'disconnectInput', to }]).ok).toBe(true);
+        edits.push(snapshot());
+        const next = { node: 'box1', port: 'in' };
+        expect(s.commit([{ op: 'connect', from, to: next }]).ok).toBe(true);
+        expect(s.doc.value.edges.e14?.to).toEqual(next);
+        edits.push(snapshot());
+      }
+      expect(s.commit([{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }], ai).ok).toBe(
+        true,
+      );
+      const end = snapshot();
+
+      for (const expected of edits.toReversed()) {
+        s.undo();
+        expect(snapshot()).toEqual(expected);
+      }
+      s.undo();
+      expect(snapshot()).toEqual(afterPublish);
+      expectReopens(s, storage);
+      const imported = session(memoryStorage());
+      imported.restore('bass');
+      const { bytes } = await writeWorkFile(s.doc.value, async () => null);
+      expect(await imported.importWork(bytes)).toBe(true);
+      const { id, revision } = imported.doc.value;
+      expect(imported.doc.value).toEqual({ ...afterPublish, id, revision });
+      s.undo();
+      expect(snapshot()).toEqual(start);
+      for (const expected of [afterPublish, ...edits, end]) {
+        s.redo();
+        expect(snapshot()).toEqual(expected);
+      }
+    },
+  );
 
   it.each([
     { node: 'tone1', control: 'manual', publish: true, move: false },

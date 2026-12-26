@@ -654,6 +654,30 @@ describe('undoing every step gives back the work before the request', () => {
     checkOrders(w, ['abc', 'bca', 'bcda', 'bcda']);
   });
 
+  it.each(['rename', 'move', 'remove hidden'])(
+    'does not replay an undone arrangement when undoing an earlier manual %s',
+    action => {
+      const w = work(['a', 'b', 'c'].map(knob));
+      ai(w, [{ op: 'arrange', ids: ['c'], to: 'back' }]);
+      if (action === 'remove hidden') {
+        ai(w, [{ op: 'setPanel', node: 'b', panel: null }]);
+        mine(w, [{ op: 'removeNode', id: 'b' }]);
+      } else if (action === 'move') {
+        mine(w, [{ op: 'setRect', id: 'a', rect: { x: 30, y: 10, w: 84, h: 96 } }]);
+      } else {
+        mine(w, [{ op: 'setLabel', node: 'a', label: 'Manual' }]);
+      }
+      mine(w, [knob('d')]);
+      if (action === 'remove hidden') {
+        ai(w, [{ op: 'setLabel', node: 'osc1', label: 'Saw' }]);
+        checkOrders(w, ['abc', 'ac', 'cad', 'cad']);
+      } else {
+        ai(w, [{ op: 'removeNode', id: 'b' }]);
+        checkOrders(w, ['abc', 'abc', 'cabd', 'cad']);
+      }
+    },
+  );
+
   it('keeps a patch-only pad published when the person links its axes', () => {
     const panel = { x: 10, y: 10, w: 84, h: 96 };
     const bindings = { x: 'knob1', y: 'knob2' };
