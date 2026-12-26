@@ -141,6 +141,64 @@ describe('every block compiles and renders finite audio', () => {
 
 describe('runtime semantics', () => {
   it.each([
+    { left: 0.04, right: 0.16, done: 'both' },
+    { left: 0.16, right: 0.04, done: 'both' },
+    { left: 0.04, right: 0.16, done: 'right' },
+    { left: 0.16, right: 0.04, done: 'right' },
+  ])(
+    'Voice Mix waits for every connected done (releases $left and $right, wired on $done)',
+    async ({ left, right, done }) => {
+      const intents: Intent[] = [
+        { op: 'addNode', node: { id: 'voice1', type: 'kit.voiceIn', config: { capacity: 1 } } },
+        { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+        // The note number stays on the scope until the voice is freed, even at zero volume.
+        { op: 'addNode', node: { id: 'monitor', type: 'kit.voiceMix' } },
+        { op: 'addNode', node: { id: 'scope1', type: 'ui.scope' } },
+        wire('voice1.note', 'monitor.in'),
+        wire('monitor.out', 'scope1.in'),
+      ];
+      for (const [side, release] of Object.entries({ left, right })) {
+        const mix = side === 'left' ? 'mix1' : 'mix2';
+        const values = { attack: 0, decay: 0, sustain: 1, release };
+        intents.push(
+          { op: 'addNode', node: { id: side, type: 'den.envelope', values } },
+          { op: 'addNode', node: { id: mix, type: 'kit.voiceMix' } },
+          wire(`${side}.level`, `${mix}.in`),
+          wire(`${mix}.out`, `out1.${side}`),
+        );
+        if (done === 'both' || done === side) intents.push(wire(`${side}.done`, `${mix}.done`));
+      }
+      const g = generate(applyIntents(emptyDocument(), intents, catalog).doc, catalog);
+      expect(g.issues.filter(i => i.severity !== 'info')).toEqual([]);
+      const { processor } = evaluate(g.source, registry);
+      const sampleRate = 48000;
+      const keyUp = 12;
+      const nextNote = 96;
+      const { outputs } = await renderOffline(processor, {
+        sampleRate,
+        duration: 0.3,
+        params: params(g.values),
+        events: [
+          midi(0, { type: 'noteOn', note: 60, velocity: 100 }),
+          midi(keyUp, { type: 'noteOff', note: 60, velocity: 0 }),
+          midi(nextNote, { type: 'noteOn', note: 64, velocity: 100 }),
+        ],
+      });
+      const off = keyUp * 128;
+      const last = off + (done === 'both' ? Math.max(left, right) : right) * sampleRate;
+      for (const [channel, release] of [left, right].entries()) {
+        const level = outputs.main![channel]!;
+        const end = Math.min(off + release * sampleRate, last);
+        expect(level[end - 2]).toBeGreaterThan(0);
+        expect(level[end]).toBe(0);
+      }
+      const note = outputs.probes![0]!;
+      expect(note[last - 1]).toBe(60);
+      expect(note[last + 128]).toBe(0);
+      expect(note[(nextNote + 1) * 128]).toBe(64);
+    },
+  );
+  it.each([
     { wiring: 'left only', bothInputs: false },
     { wiring: 'the same signal on both inputs', bothInputs: true },
   ])('Ping-Pong Delay echoes with $wiring', async ({ bothInputs }) => {

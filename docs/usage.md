@@ -277,7 +277,9 @@ voice, on each note), or loops it while the gate is open. When the gate closes, 
 sound fades out over **Release (ms)**. New Samplers start at 5 ms. A Sampler saved
 without this setting stops immediately (0 ms). Voice Mix waits for the fade when
 the Sampler's gate closes with the note, including through another module. If you connect
-**done** on Voice Mix, that signal decides when the voice ends.
+**done** on one or more Voice Mix modules, the voice ends after note-off when all
+the connected **done** signals are on together. Only mixes that feed Out, Scope
+or Meter count.
 A file that arrives while the gate is open plays from its start.
 **L** and **R** carry the file's two channels, and **Mono** their mean. A Sampler holds as
 much of a file as the file has: choosing another file recompiles only when it is longer
