@@ -585,6 +585,53 @@ describe('undoing every step gives back the work before the request', () => {
     op: 'addNode',
     node: { id, type: 'ui.knob', panel: { x: 10, y: 10, w: 84, h: 96 } },
   });
+  const shape = (id: string, hidden = false): Intent => ({
+    op: 'addElement',
+    element: { id, kind: 'shape', shape: 'rect', hidden, rect: { x: 10, y: 10, w: 84, h: 96 } },
+  });
+
+  it.each([
+    { knobFirst: true, manual: true },
+    { knobFirst: false, manual: true },
+    { knobFirst: true, manual: false },
+    { knobFirst: false, manual: false },
+  ])(
+    'keeps one layer when its ID is reused (knob first: $knobFirst, manual replacement: $manual)',
+    ({ knobFirst, manual }) => {
+      const move: Intent = { op: 'setRect', id: 'a', rect: { x: 20, y: 10, w: 84, h: 96 } };
+      const first: Intent[] = [
+        move,
+        knobFirst ? { op: 'removeNode', id: 'a' } : { op: 'removeElement', id: 'a' },
+      ];
+      const replacement = knobFirst ? shape('a') : knob('a');
+      if (!manual) first.push(replacement);
+      const { requestUndone } = check(
+        first,
+        [manual ? replacement : move],
+        [{ op: 'setLabel', node: 'osc1', label: 'Saw' }],
+        [knobFirst ? knob('a') : shape('a', true), knob('b')],
+      );
+      expect(!!requestUndone.nodes.a).toBe(!knobFirst);
+      expect(!!requestUndone.ui.elements.a).toBe(knobFirst);
+      expect(requestUndone.ui.order).toEqual(['b', 'a']);
+    },
+  );
+
+  it('restores unlisted decorations in their original drawing order', () => {
+    const w = work([knob('a'), shape('b', true), shape('c')]);
+    w.state.doc.ui.order = ['a'];
+    mine(w, [{ op: 'removeElement', id: 'b' }]);
+    expect(w.undo()).toHaveProperty('doc');
+    mine(w, [{ op: 'updateElement', id: 'b', set: { hidden: null } }]);
+    expect(w.state.doc.ui.order).toEqual(['a', 'b', 'c']);
+  });
+
+  it('records the layer when a rectangle first places a control', () => {
+    const w = work([shape('a'), { op: 'addNode', node: { id: 'b', type: 'ui.knob' } }]);
+    mine(w, [{ op: 'setRect', id: 'b', rect: { x: 10, y: 10, w: 84, h: 96 } }]);
+    expect(w.state.doc.ui.order).toEqual(['a', 'b']);
+    checkOrders(w, ['a', 'ab']);
+  });
 
   it.each(['ac', 'ab', 'bc', 'ca', 'abc', 'a', 'b', 'c'])(
     'keeps the renamed knob above the layers restored after removing %s',

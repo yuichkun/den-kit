@@ -490,6 +490,28 @@ function prerequisites(
 ): number[] {
   const op = ops[i]!;
   const needed: number[] = [];
+  // The same ID can pass between a control and a decoration. Restoring
+  // its previous owner has to wait until the replacement is undone.
+  if (op.op === 'addNode' || op.op === 'addElement') {
+    const id = op.op === 'addNode' ? op.node.id : op.element.id;
+    const freed = ops.findLastIndex(
+      (edit, j) =>
+        j < i &&
+        ((edit.op === 'removeNode' && edit.node.id === id) ||
+          (edit.op === 'removeElement' && edit.element.id === id)),
+    );
+    if (freed >= 0) {
+      needed.push(freed);
+      // A new layer using the old ID enters on top, in its own slot.
+      const placement = ops[i - 1];
+      if (
+        placement?.op === 'setUi' &&
+        placement.field === 'order' &&
+        (placement.to as string[]).at(-1) === id
+      )
+        needed.push(i - 1);
+    }
+  }
   // Glide and spread replace the settings for all inputs together.
   if (op.op === 'setField' && (op.field === 'stepped' || op.field === 'spread')) {
     const prior = ops.findLastIndex(
@@ -501,14 +523,16 @@ function prerequisites(
   if (
     op.op === 'addNode' ||
     op.op === 'removeNode' ||
+    op.op === 'removeElement' ||
     op.op === 'addEdge' ||
     (op.op === 'setField' && (op.field === 'xyBindings' || op.field === 'binding'))
   ) {
-    // A removal needs the operations that detached cables, bindings or axes
-    // from that node. An addition needs the ports after its own key.
+    // A removal needs earlier edits to the object, including any detached
+    // cables, bindings or axes. An addition needs the ports after its own key.
     const keys = keysOf(op);
-    const references = op.op === 'removeNode' ? [keys[0]!] : keys.slice(1);
-    if (!references.length) return [];
+    const references =
+      op.op === 'removeNode' || op.op === 'removeElement' ? [keys[0]!] : keys.slice(1);
+    if (!references.length) return needed;
     for (let j = 0; j < i; j++) {
       const prior = ops[j]!;
       if (op.op === 'addEdge' && (prior.op === 'addEdge' || prior.op === 'removeEdge')) {

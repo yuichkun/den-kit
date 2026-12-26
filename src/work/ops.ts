@@ -613,7 +613,7 @@ export function invertAll(ops: readonly ResolvedOp[]): ResolvedOp[] {
   return [...ops].reverse().map(invert);
 }
 
-/** Replay resolved ops (undo/redo). A partial undo can leave a different set of controls on the plugin. */
+/** Replay resolved ops (undo/redo). A partial undo can leave a different set of layers on the plugin. */
 export function applyResolvedOps(
   base: PatchDocument,
   ops: readonly ResolvedOp[],
@@ -634,6 +634,8 @@ export function applyResolvedOps(
     ops.some(
       o =>
         (o.op === 'setUi' && o.field === 'order') ||
+        o.op === 'addElement' ||
+        o.op === 'removeElement' ||
         (o.op === 'setField' && o.field === 'panel') ||
         ((o.op === 'addNode' || o.op === 'removeNode') && o.node.panel),
     )
@@ -1231,6 +1233,7 @@ function resolveIntent(draft: Draft, intent: Intent, created: NodeId[]): void {
       if (catalog.get(node!.type).kind !== 'widget')
         fail('not-widget', `${node!.id} is not a UI widget; only widgets appear on the plugin.`);
       if (JSON.stringify(node!.panel) === JSON.stringify(rect)) return;
+      if (!node!.panel) enterStack(draft, node!.id);
       draft.apply({ op: 'setField', node: node!.id, field: 'panel', from: node!.panel, to: rect });
       return;
     }
@@ -1682,12 +1685,15 @@ function withoutMembers(groups: PluginUi['groups'], ids: readonly string[]): Plu
 /** Something leaves the plugin: out of the stacking order and its group. */
 function leaveStack(draft: Draft, ids: readonly string[]) {
   const ui = draft.doc.ui;
-  if (ui.order.some(id => ids.includes(id)))
+  // Unlisted layers are drawn on top in document order. Record their slots
+  // before removing one, since restoring it appends it to the document.
+  const order = stackIds(draft);
+  if (order.some(id => ids.includes(id)))
     draft.apply({
       op: 'setUi',
       field: 'order',
-      from: ui.order,
-      to: ui.order.filter(id => !ids.includes(id)),
+      from: order,
+      to: order.filter(id => !ids.includes(id)),
     });
   if (Object.values(ui.groups).some(m => m.some(id => ids.includes(id))))
     draft.apply({

@@ -110,9 +110,17 @@ export function keysOf(op: ResolvedOp): ChangeKey[] {
 export const fileOf = (key: ChangeKey) =>
   key.startsWith('file:') ? key.slice('file:'.length) : null;
 
+/** Nodes and decorations share an ID space. Reusing a released ID depends on
+ * the removal that freed it, even when the new owner is a different kind. */
+const sameId = (node: string, element: string) =>
+  node.startsWith('node:') &&
+  element.startsWith('element:') &&
+  !node.includes('/') &&
+  node.slice(5) === element.slice(8);
+
 /** The same thing, or one contains the other (a node and one of its values). */
 export const overlaps = (a: ChangeKey, b: ChangeKey) =>
-  a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+  a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`) || sameId(a, b) || sameId(b, a);
 
 /** A key in words, for people and the AI. */
 export function describeKey(key: ChangeKey): string {

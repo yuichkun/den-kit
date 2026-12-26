@@ -449,13 +449,65 @@ export default defineSubgraph(() => ({
   });
 
   function expectReopens(s: KitSession, storage: StorageLike) {
-    pluginSpec(s.doc.value, catalog, s.generated.value);
+    const { items } = pluginSpec(s.doc.value, catalog, s.generated.value);
     s.saveNow();
     const reopened = session(storage);
     expect(reopened.restore()).toBe(true);
     expect(reopened.doc.value).toEqual(s.doc.value);
     expect(reopened.commit([{ op: 'addNode', node: { type: 'kit.gain' } }]).ok).toBe(true);
+    return items;
   }
+
+  it.each([
+    { remove: false, hidden: false },
+    { remove: false, hidden: true },
+    { remove: true, hidden: false },
+    { remove: true, hidden: true },
+  ])(
+    'keeps the background behind a manual knob (remove=$remove, hidden=$hidden)',
+    ({ remove, hidden }) => {
+      const storage = memoryStorage();
+      const s = session(storage);
+      s.restore('bass');
+      const ai = { author: { kind: 'ai-llm', take: 'rq' }, group: 'rq' } as const;
+      const { width: w, height: h } = s.doc.value.panel;
+      const add: Intent = {
+        op: 'addElement',
+        element: {
+          id: 'back',
+          kind: 'shape',
+          shape: 'rect',
+          hidden,
+          rect: { x: 0, y: 0, w, h },
+          style: { fill: [{ kind: 'color', color: '#222' }] },
+        },
+      };
+      if (remove) expect(s.commit([add]).ok).toBe(true);
+      const start = s.doc.value;
+      expect(s.commit([remove ? { op: 'removeElement', id: 'back' } : add], ai).ok).toBe(true);
+      const edit = knob('gain1', 'gain')(s);
+      const manual = applyIntents(start, edit, catalog).doc;
+      expect(s.commit(edit).ok).toBe(true);
+      expect(s.commit([{ op: 'setLabel', node: 'osc1', label: 'Saw' }], ai).ok).toBe(true);
+      const end = s.doc.value;
+
+      function check(expected: typeof start) {
+        const items = expectReopens(s, storage);
+        expect(items.map(item => item.id)).toEqual(
+          expected.ui.order.filter(id => !hidden || id !== 'back'),
+        );
+        expect(s.doc.value).toEqual({ ...expected, revision: s.doc.value.revision });
+      }
+      s.undo();
+      check(manual);
+      s.undo();
+      check(start);
+      s.redo();
+      check(manual);
+      s.redo();
+      check(end);
+    },
+  );
 
   it.each(['new id', 'reuse id', 'reuse id twice'])(
     'undoes separate cables after publishing a replacement input (%s)',
