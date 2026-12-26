@@ -545,6 +545,38 @@ describe('code on a part’s face or the clipboard', () => {
     });
     expect(s.doc.value).toBe(conflict);
   });
+  it('follows nested stylesheet imports and local URLs through paste and My parts', async () => {
+    const s = makeSession(memoryStorage());
+    const id = insert(s, "import '../theme.css'; " + source);
+    const styles = {
+      'src/theme.css': "/* @import 'missing.css'; */ @import './colors/base.css' screen;",
+      'src/colors/base.css': "@import url('light.css'); .lamp { filter: url(#light) }",
+      'src/colors/light.css': ".lamp { background: url('../../assets/texture.txt?url') }",
+      'assets/texture.txt': 'texture',
+    };
+    expect(s.commit([{ op: 'setProjectFiles', files: styles }]).ok).toBe(true);
+    expect(copySelection(s, [id])).toBe(true);
+    const saved = await save(s, id);
+    const other = makeSession(memoryStorage());
+    expect((await other.importMyParts(await s.exportMyParts())).ok).toBe(true);
+    expect(other.placeMyPart(saved).ok).toBe(true);
+    expect(textFiles(other.doc.value.files)).toMatchObject(styles);
+    s.loadStarter('pad');
+    expect(await paste(s)).toBe(true);
+    expect(textFiles(s.doc.value.files)).toMatchObject(styles);
+    expect(s.commit([{ op: 'setProjectFiles', files: { 'src/colors/base.css': null } }]).ok).toBe(
+      true,
+    );
+    expect(
+      copySelection(s, [Object.values(s.doc.value.ui.elements).find(e => e.kind === 'code')!.id]),
+    ).toBe(true);
+    s.loadStarter('bass');
+    const before = s.doc.value;
+    expect(await paste(s)).toBe(false);
+    expect(s.doc.value).toBe(before);
+    expect(s.toasts.value.at(-1)?.text).toContain('base.css');
+  });
+
   it('rejects unreferenced project files, invalid sources and oversized text in a My parts file', async () => {
     const s = makeSession(memoryStorage());
     const id = await save(s, insert(s));

@@ -3,6 +3,7 @@
 // work supplies the kit, build tools and permissions.
 import { parse } from '@babel/parser';
 import type { Node } from '@babel/types';
+import { cssUrls } from './css.ts';
 import type { Issue } from './issues.ts';
 import {
   isContent,
@@ -37,6 +38,12 @@ function references(path: string, text: string) {
   const imports = new Set<string>(),
     assets = new Set<string>();
   let dynamicAssets = false;
+  if (path.endsWith('.css'))
+    for (const url of cssUrls(text, true)) {
+      if (!url || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(url)) continue;
+      // A bare file name in CSS is relative to the stylesheet.
+      imports.add(url.startsWith('.') ? url : './' + url);
+    }
   if (!/\.[cm]?[jt]sx?$/.test(path)) return { imports, assets, dynamicAssets };
   const tree = parse(text, {
     sourceType: 'module',
@@ -76,7 +83,7 @@ function references(path: string, text: string) {
 
 function localPath(from: string, specifier: string) {
   const parts = from.split('/').slice(0, -1);
-  for (const piece of specifier.split('?')[0]!.split('/')) {
+  for (const piece of specifier.split(/[?#]/)[0]!.split('/')) {
     if (piece === '..') {
       if (!parts.pop()) return '';
     } else if (piece !== '.') parts.push(piece);
@@ -140,7 +147,7 @@ export function collectCode(files: Files, layers: Layers, packages?: Record<stri
       continue;
     }
     code.files[path] = file.text;
-    if (path.startsWith('assets/')) continue;
+    if (path.startsWith('assets/') && !path.endsWith('.css')) continue;
     let refs;
     try {
       refs = references(path, file.text);
