@@ -118,6 +118,20 @@ describe('one file at a time', () => {
     expect(session.doc.value.name).toBe('Bass');
     expect(says().at(-1)).toMatch(/another work was opened while it was read/);
   });
+
+  it('checks for typing when the file is ready, including edits made during the read', async () => {
+    const { session, listener, opened } = editor(false);
+    const before = session.doc.value;
+    const { read, give } = slow();
+    const done = listener.open(file('Glass.denkit', read));
+    session.canLeave = () => false;
+    give(await work('Glass'));
+    await done;
+    expect(opened).toEqual([false]);
+    expect(session.doc.value).toBe(before);
+    expect(session.importing.value).toBe(false);
+    expect(session.history.canUndo).toBe(false);
+  });
 });
 
 describe('a file that cannot be opened', () => {
@@ -140,7 +154,8 @@ describe('a file that cannot be opened', () => {
   it('is refused, and recorded, like a chosen file when it is too large', async () => {
     const { session, listener, opened, says } = editor(false);
     const event = vi.fn();
-    session.usage = { event } as never;
+    // The starter's scheduled compile can begin while this recorder is installed.
+    session.usage = { event, timed: () => () => ({}) } as never;
     const bytes = 2 * WORK_LIMITS.workBytes + 1;
     await listener.open(file('Huge.denkit', async () => ({ is: 'too-large', bytes })));
     expect(opened).toEqual([false]);
