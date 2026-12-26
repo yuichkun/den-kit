@@ -26,5 +26,8 @@ export function fromPosition(range: Range, position: number): number {
   return range.min + p * (range.max - range.min);
 }
 
-export const defaultOf = (range: Range) =>
-  range.default === undefined ? range.min : Math.min(range.max, Math.max(range.min, range.default));
+export function defaultOf(range: Range): number {
+  const low = Math.min(range.min, range.max);
+  const high = Math.max(range.min, range.max);
+  return Math.min(high, Math.max(low, range.default ?? range.min));
+}

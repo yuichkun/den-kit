@@ -52,6 +52,30 @@ export function knobConfig(port: PortDef): {
   return { min, max, scale, unit: port.unit && UNITS.includes(port.unit) ? port.unit : '' };
 }
 
+/** Start at the input's current value without changing which way the dial runs. */
+export function controlSettings(
+  node: PatchNode,
+  port: PortDef,
+): Pick<PatchNode, 'config' | 'values'> {
+  const current = node.values[port.id] ?? defaultValue(port);
+  if (port.type === 'gate') return { config: {}, values: { value: Boolean(current) } };
+
+  const value = Number(current);
+  const { min, max, scale, unit } = knobConfig(port);
+  const reversed = min > max;
+  const low = Math.min(min, max, value);
+  const high = Math.max(min, max, value);
+  const config: PatchNode['config'] = {
+    min: reversed ? high : low,
+    max: reversed ? low : high,
+    scale: low <= 0 ? 'linear' : scale,
+    unit,
+  };
+  if (typeof port.default === 'number')
+    config.initial = Math.min(high, Math.max(low, port.default));
+  return { config, values: { value } };
+}
+
 export interface ControlRequest {
   node: string;
   port: string;
@@ -176,7 +200,6 @@ export function controlFor(
     w,
     h,
   };
-  const current = node.values[req.port] ?? defaultValue(port);
   const moduleName =
     node.label ??
     (node.part ? doc.parts[node.part]?.name : undefined) ??
@@ -186,24 +209,10 @@ export function controlFor(
     type,
     label: req.label ?? `${moduleName} ${portLabel(port, 'plugin')}`,
     panel,
-    config: {},
-    values: { value: gate ? Boolean(current) : Number(current) },
+    ...controlSettings(node, port),
     pos: { x: node.pos.x - 220, y: node.pos.y + 40 },
   };
   if (!req.publish) widget.pos = freeSpotNear(doc, catalog, widget, widget.pos);
-  if (!gate) {
-    // Include the current value without changing which way the dial runs.
-    const config = knobConfig(port);
-    const reversed = config.min > config.max;
-    const low = Math.min(config.min, config.max, Number(current));
-    const high = Math.max(config.min, config.max, Number(current));
-    config.min = reversed ? high : low;
-    config.max = reversed ? low : high;
-    if (low <= 0) config.scale = 'linear';
-    widget.config = config;
-    if (typeof port.default === 'number')
-      widget.config.initial = Math.min(high, Math.max(low, port.default));
-  }
   if (req.style) widget.style = req.style;
   if (req.publish) {
     widget.binding = { node: node.id, port: port.id };

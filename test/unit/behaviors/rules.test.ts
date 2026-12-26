@@ -74,6 +74,19 @@ describe('rule 2: a double-click returns a knob or a slider to its default', () 
     expect(slider.value).toBe(25);
     expect(r.kinds()).toEqual(['begin', 'value', 'end']);
   });
+  it('resets within a reversed range, falling back to its first end', () => {
+    const reversed = { min: 8, max: -3 };
+    const knob = new Knob(reversed, 5);
+    knob.doubleClick();
+    expect(knob.value).toBe(8);
+    const slider = new Slider(
+      { ...reversed, default: 6 },
+      { orientation: 'vertical', length: 100 },
+      5,
+    );
+    slider.doubleClick();
+    expect(slider.value).toBe(6);
+  });
 });
 
 describe('rule 3: a wheel notch is 1% of the range, 0.1% with Shift', () => {
