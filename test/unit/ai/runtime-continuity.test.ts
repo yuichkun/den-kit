@@ -53,11 +53,16 @@ afterEach(async () => {
   host = undefined;
   await rm(directory, { recursive: true, force: true });
 });
-function runtime(engine: HostSetup['engine'], secret: HostSetup['secret'] = async () => undefined) {
+function runtime(
+  engine: HostSetup['engine'],
+  secret: HostSetup['secret'] = async () => undefined,
+  onActive?: HostSetup['onActive'],
+) {
   host = new RuntimeHost({
     initial: { using: 'ollama', enabled: { ollama: { catalog, settings } } },
     secret,
     engine,
+    onActive,
     enable: async () => null,
     save: () => {},
     usage: async () => {},
@@ -472,7 +477,8 @@ it('limits four requests across editor windows during authorization and checks a
     return undefined;
   });
   const factory = vi.fn(() => new ConversationEngine(directory));
-  const shared = runtime(factory, secret);
+  const activity = vi.fn();
+  const shared = runtime(factory, secret, activity);
   const messages: unknown[] = [];
   const windows = Array.from(
     { length: 5 },
@@ -494,7 +500,9 @@ it('limits four requests across editor windows during authorization and checks a
   await windows[0].handle({ t: 'llm.stop', id: start.id });
   await windows[4].handle(start);
   expect(secret).toHaveBeenCalledTimes(5);
+  expect(activity.mock.calls).toEqual([[true]]);
   for (const page of windows) page.close();
+  expect(activity.mock.calls).toEqual([[true], [false]]);
   shared.prepareForUpdate();
   expect(() => shared.startTurn(request('too-late'), recorder().sink)).toThrow();
   authorize();
@@ -563,7 +571,8 @@ it('recovers from a worker exit without replaying requests or additions and limi
     conversation: async () => null,
     forget: async () => {},
   }));
-  const shared = runtime(factory);
+  const activity = vi.fn();
+  const shared = runtime(factory, undefined, activity);
   const active = recorder(),
     opening = recorder(),
     follow = recorder(),
@@ -573,6 +582,7 @@ it('recovers from a worker exit without replaying requests or additions and limi
   shared.startTurn(request('starting'), opening.sink);
   shared.steer({ id: 'add', target: 'starting', text: 'Less resonance.' }, follow.sink);
   shared.crashed();
+  expect(activity.mock.calls).toEqual([[true], [false]]);
   expect(shared.status).toMatchObject({
     state: 'error',
     fix: expect.stringContaining('Reconnect AI'),
@@ -586,6 +596,7 @@ it('recovers from a worker exit without replaying requests or additions and limi
   expect(requests).toEqual(['running']);
   shared.startTurn(request('next'), next.sink);
   await next.done;
+  expect(activity.mock.calls).toEqual([[true], [false], [true], [false]]);
   expect(requests).toEqual(['running', 'next']);
   shared.crashed();
   await vi.advanceTimersByTimeAsync(5000);

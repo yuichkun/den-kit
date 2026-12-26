@@ -5,7 +5,10 @@ import { randomUUID } from 'node:crypto';
 import { codeRequests, delayPrompt, screenPrompt, repairPrompt } from './code-requests.ts';
 
 const model = 'den-kit-delay-test';
-type Message = { role: string; content: string | { type: string; text?: string }[] };
+type Message = {
+  role: string;
+  content: string | { type: string; text?: string; image_url?: { url: string } }[];
+};
 function text(m: Message) {
   return typeof m.content === 'string' ? m.content : m.content.map(c => c.text ?? '').join('\n');
 }
@@ -25,19 +28,31 @@ function reply(messages: Message[], tools: { function: { name: string } }[]) {
   const next = steps[results.length];
   if (!next) return { content: 'Done.' };
   if (!tools.some(t => t.function.name === next.name)) return { content: 'Missing ' + next.name };
+  return toolCall(next.name, next.args);
+}
+
+export function toolCall(name: string, args: object = {}) {
   return {
     tool_calls: [
       {
         index: 0,
         id: randomUUID(),
         type: 'function',
-        function: { name: next.name, arguments: JSON.stringify(next.args) },
+        function: { name, arguments: JSON.stringify(args) },
       },
     ],
   };
 }
 
-export async function startDelayModel() {
+export function startDelayModel() {
+  return startLocalModel(reply);
+}
+
+type Answer = ReturnType<typeof reply>;
+export async function startLocalModel(
+  respond: (...args: Parameters<typeof reply>) => Answer | Promise<Answer>,
+  vision = false,
+) {
   const server = createServer(async (request, response) => {
     try {
       response.setHeader('Content-Type', 'application/json');
@@ -50,12 +65,12 @@ export async function startDelayModel() {
       if (request.url === '/api/show')
         return response.end(
           JSON.stringify({
-            capabilities: ['tools'],
+            capabilities: vision ? ['tools', 'vision'] : ['tools'],
             model_info: { 'general.architecture': 'test', 'test.context_length': 131072 },
           }),
         );
       if (request.url !== '/v1/chat/completions') return response.writeHead(404).end();
-      const answer = reply(body.messages, body.tools);
+      const answer = await respond(body.messages, body.tools);
       response.writeHead(200, { 'Content-Type': 'text/event-stream' });
       const id = randomUUID();
       const chunk = (delta: object, finish_reason: string | null) =>
@@ -71,7 +86,7 @@ export async function startDelayModel() {
             '\n\n',
         );
       chunk({ role: 'assistant', ...answer }, null);
-      chunk({}, answer.tool_calls ? 'tool_calls' : 'stop');
+      chunk({}, 'tool_calls' in answer ? 'tool_calls' : 'stop');
       response.end('data: [DONE]\n\n');
     } catch {
       response.writeHead(400).end();

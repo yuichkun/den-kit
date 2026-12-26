@@ -78,6 +78,12 @@ export function desktopAI(root: string, data: string, parent: () => BrowserWindo
   };
   const runtime: RuntimeHost = new RuntimeHost({
     initial: load(),
+    // Looking at the plugin needs animation frames for layout, canvases and code parts
+    // even if the person minimizes or covers the window during a request.
+    onActive: active => {
+      const window = parent();
+      if (window && !window.isDestroyed()) window.webContents.setBackgroundThrottling(!active);
+    },
     reload: async () => load(),
     engine: () => workerEngine(root, join(directory, 'conversations'), () => runtime.crashed()),
     ...conversationAccess(join(directory, 'conversations'), async destination => {
