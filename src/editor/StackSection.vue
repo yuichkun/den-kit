@@ -2,6 +2,7 @@
 // The copies (×N) of the selected node or part: how many, what that costs, and
 // how each knob differs between them, drawn as one bar per copy. The count and which knobs have a spread
 // affect the program. Editing an existing spread changes live values.
+import { vDraft } from './inspector-draft.ts';
 import { computed, nextTick, ref, watch } from 'vue';
 import type { PortDef } from '../work/catalog.ts';
 import { formatCpu } from '../work/cost.ts';
@@ -284,7 +285,7 @@ const fmt = (v: number) => {
               min="1"
               :max="MAX_COUNT"
               step="1"
-              :value="count"
+              v-draft="[node.id, count]"
               aria-label="Count"
               data-testid="stack-count"
               @change="typeCount"
@@ -453,7 +454,7 @@ const fmt = (v: number) => {
                 type="number"
                 class="num"
                 step="any"
-                :value="spread.amount ?? 0"
+                v-draft="[node.id, spread.amount ?? 0]"
                 :aria-label="`${p.label ?? p.id} spread in ${spreadUnit(p) || 'units'}`"
                 @change="typeAmount(p, $event)"
               />

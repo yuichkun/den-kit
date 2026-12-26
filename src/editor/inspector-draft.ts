@@ -1,35 +1,57 @@
 // Drafts for editable inspector fields.
-import { watch } from 'vue';
+import { computed, ref, watch, type ObjectDirective } from 'vue';
+import { composing } from './keys.ts';
+
+type Field = HTMLInputElement | HTMLTextAreaElement;
+type Saved = readonly [owner: string, value: unknown];
+const saved = new WeakMap<Field, { owner: string; text: string }>();
+
 /**
- * Text typed in a field, kept with the module or part it was typed for: a press on the
- * empty patch empties the selection before the field's change arrives, and the change saves it
- * there. Esc drops it, and the field shows what the work has again. So does a change of the
- * work to what the field shows (the AI's, an undo), which never leaves text the person no
- * longer sees to be saved over it.
+ * Leave typing to the browser (including a partial number such as "1e"). Only a change
+ * of owner or of the value the work shows replaces it. Esc restores that value before
+ * App blurs the field. A change event for the restored value has nothing to save.
  */
-export function typed() {
-  let draft: { for: string; text: string } | null = null;
-  return {
-    input(id: string, e: Event) {
-      draft = { for: id, text: (e.target as HTMLInputElement | HTMLTextAreaElement).value };
-    },
-    take() {
-      const d = draft;
-      draft = null;
-      return d;
-    },
-    drop(id: string) {
-      if (draft?.for === id) draft = null;
-    },
-  };
+function show(field: Field, [owner, value]: Saved) {
+  field.value = String(value ?? '');
+  saved.set(field, { owner, text: field.value });
 }
-/** Drops what was typed for a module or part when the work changes what its field shows (`shows`: its id and the text). */
-export function dropWhenChanged(
-  field: ReturnType<typeof typed>,
-  shows: () => readonly [id: string | undefined, text: string | undefined],
-) {
-  watch(shows, ([id, text], [was, wasText]) => {
-    // Another module or part in the field is not a change of the work: the text stays for the one it was typed for.
-    if (id !== undefined && id === was && text !== wasText) field.drop(id);
+export const vDraft: ObjectDirective<Field, Saved> = {
+  beforeMount(field, { value }) {
+    show(field, value);
+    field.addEventListener('keydown', e => {
+      if (e instanceof KeyboardEvent && e.key === 'Escape' && !composing(e))
+        field.value = saved.get(field)!.text;
+    });
+    field.addEventListener(
+      'change',
+      e => {
+        if (field.value === saved.get(field)!.text) e.stopImmediatePropagation();
+      },
+      true,
+    );
+  },
+  updated(field, { value, oldValue }) {
+    if (value[0] !== oldValue?.[0] || value[1] !== oldValue?.[1]) show(field, value);
+  },
+};
+
+/** A press on the empty patch can clear the selection before change arrives. */
+export function typed(e: Event) {
+  const field = e.target as Field;
+  return { for: saved.get(field)!.owner, text: field.value };
+}
+
+/** Fields with a live preview (colour, highlighted code) or step keys need a reactive draft. */
+export function draftText(shown: () => string, owner: () => string | undefined = () => undefined) {
+  const text = ref(shown());
+  const changed = computed(() => text.value !== shown());
+  watch([shown, owner], ([value]) => {
+    text.value = value;
   });
+  function cancel(e: KeyboardEvent) {
+    if (composing(e)) return;
+    text.value = shown();
+    (e.target as Field).value = text.value;
+  }
+  return { text, cancel, changed };
 }

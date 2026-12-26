@@ -10,6 +10,7 @@ import { patchKnobRange } from './patch-knob.ts';
 import { useSession } from './context.ts';
 import { formatValue, parseValue } from './grid-style.ts';
 import { composing } from './keys.ts';
+import { vDraft } from './inspector-draft.ts';
 
 const props = defineProps<{
   node: string;
@@ -19,7 +20,7 @@ const props = defineProps<{
 }>();
 const session = useSession();
 const editing = ref(false);
-const text = ref('');
+const editableValue = computed(() => String(props.value ?? props.port.default ?? ''));
 const input = ref<HTMLInputElement>();
 const shown = computed(() => {
   if (props.port.type === 'gate') return props.value ? 'on' : 'off';
@@ -69,21 +70,21 @@ function down(e: PointerEvent) {
 }
 async function startEdit() {
   if (props.port.type === 'gate') return;
-  text.value = String(props.value ?? props.port.default ?? '');
   editing.value = true;
   await nextTick();
   input.value?.focus();
   input.value?.select();
 }
-function finish() {
+function finish(e: Event) {
   if (!editing.value) return; // Esc cancelled: the blur that follows keeps the value
   editing.value = false;
-  if (!text.value.trim()) return; // nothing typed: the value stays (Number('') is 0)
+  const text = (e.target as HTMLInputElement).value;
+  if (!text.trim() || text === editableValue.value) return;
   const port = props.port;
   const name = port.label ?? port.id;
-  const value = parseValue(text.value, port.unit);
+  const value = parseValue(text, port.unit);
   if (value === undefined) {
-    session.toast('warn', `"${text.value}" is not a value for ${name}.`);
+    session.toast('warn', `"${text}" is not a value for ${name}.`);
     return;
   }
   const rounded = port.integer ? Math.round(value) : value;
@@ -102,11 +103,11 @@ function finish() {
   <input
     v-if="editing"
     ref="input"
-    v-model="text"
+    v-draft="[node, editableValue]"
     type="text"
     :aria-label="port.label ?? port.id"
     class="value-input nodrag"
-    @keydown.enter="!composing($event) && finish()"
+    @keydown.enter="!composing($event) && finish($event)"
     @keydown.escape="!composing($event) && (editing = false)"
     @blur="finish"
   />

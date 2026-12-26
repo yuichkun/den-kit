@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // Publishing a parameter and placing a control for it are independent edits.
+import { vDraft } from './inspector-draft.ts';
 import type { PatchNode } from '../work/schema.ts';
 import type { Intent } from '../work/ops.ts';
 import { CONTROL_OF } from '../work/skins.ts';
@@ -62,7 +63,7 @@ function hide(unpublish = false) {
           >Name
           <input
             type="text"
-            :value="control.label"
+            v-draft="[control.id, control.label]"
             maxlength="80"
             @change="
               commit(

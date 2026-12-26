@@ -20,7 +20,7 @@ import { faceOnPlugin } from '../screen/faces.ts';
 import { useKeys, useSession } from './context.ts';
 import { vLabelled } from './labelled.ts';
 import { ControlError, controlFor, removableControl } from '../screen/controls.ts';
-import { typed, dropWhenChanged } from './inspector-draft.ts';
+import { typed, vDraft } from './inspector-draft.ts';
 import { typeGroup } from './grid-style.ts';
 import { inputHelp, moduleHelp, settingHelp } from './module-help.ts';
 import HelpLabel from './HelpLabel.vue';
@@ -67,26 +67,12 @@ const title = computed(() =>
 function toggleHelp(field: string) {
   activeHelp.value = activeHelp.value === field ? '' : field;
 }
-const label = ref('');
-watch(
-  node,
-  n => {
-    label.value = n?.label ?? '';
-  },
-  { immediate: true },
-);
-const typedLabel = typed();
-dropWhenChanged(typedLabel, () => [node.value?.id, node.value?.label]);
-function saveLabel() {
-  const d = typedLabel.take();
-  const n = d && session.doc.value.nodes[d.for];
+function saveLabel(e: Event) {
+  const d = typed(e);
+  const n = session.doc.value.nodes[d.for];
   if (n && d.text !== (n.label ?? ''))
     commit([{ op: 'setLabel', node: n.id, label: d.text || null }]);
-  label.value = node.value?.label ?? '';
-}
-function cancelLabel() {
-  typedLabel.take();
-  label.value = node.value?.label ?? '';
+  (e.target as HTMLInputElement).value = session.doc.value.nodes[d.for]?.label ?? '';
 }
 const issues = computed(() => {
   if (!node.value) return [];
@@ -251,16 +237,6 @@ const shown = computed(
     usedPart.value ??
     (!node.value && session.selection.value.length === 0 ? here.value : undefined),
 );
-const partName = ref(''),
-  partDoc = ref('');
-watch(
-  shown,
-  p => {
-    partName.value = p?.name ?? '';
-    partDoc.value = p?.doc ?? '';
-  },
-  { immediate: true },
-);
 const usesOfShown = computed(() => (shown.value ? usesOf(session.doc.value, shown.value.id) : []));
 const insideCount = computed(() =>
   shown.value
@@ -273,33 +249,21 @@ const soloPath = computed(() =>
   usedPart.value ? [...session.partPath.value, node.value!.id] : [...session.partPath.value],
 );
 const alone = computed(() => JSON.stringify(session.solo.value) === JSON.stringify(soloPath.value));
-const typedName = typed(),
-  typedDoc = typed();
-dropWhenChanged(typedName, () => [shown.value?.id, shown.value?.name]);
-dropWhenChanged(typedDoc, () => [shown.value?.id, shown.value?.doc]);
-function rename() {
-  const d = typedName.take();
-  const p = d && session.doc.value.parts[d.for];
+function rename(e: Event) {
+  const d = typed(e);
+  const p = session.doc.value.parts[d.for];
   if (p && d.text.trim() && d.text !== p.name)
     commit([{ op: 'updatePart', part: p.id, name: d.text }], {
       label: 'Rename part',
     });
 }
-function cancelRename() {
-  typedName.take();
-  partName.value = shown.value?.name ?? '';
-}
-function describe() {
-  const d = typedDoc.take();
-  const p = d && session.doc.value.parts[d.for];
+function describe(e: Event) {
+  const d = typed(e);
+  const p = session.doc.value.parts[d.for];
   if (p && d.text !== (p.doc ?? ''))
     commit([{ op: 'updatePart', part: p.id, doc: d.text || null }], {
       label: 'Describe part',
     });
-}
-function cancelDescribe() {
-  typedDoc.take();
-  partDoc.value = shown.value?.doc ?? '';
 }
 function unpack() {
   const r = commit([{ op: 'unpackPart', node: node.value!.id }], { label: 'Unpack a part' });
@@ -519,23 +483,19 @@ function updateMine() {
       <div v-labelled class="row">
         <label>Name</label
         ><input
-          v-model="partName"
+          v-draft="[shown.id, shown.name]"
           type="text"
           data-testid="part-name"
-          @input="typedName.input(shown.id, $event)"
           @change="rename"
-          @keydown.escape="cancelRename"
         />
       </div>
       <textarea
-        v-model="partDoc"
+        v-draft="[shown.id, shown.doc]"
         rows="2"
         class="pdoc"
         placeholder="What it does (the AI reads this too)"
         data-testid="part-doc"
-        @input="typedDoc.input(shown.id, $event)"
         @change="describe"
-        @keydown.escape="cancelDescribe"
       />
       <div class="muted small-text">
         {{ insideCount }} module{{ insideCount === 1 ? '' : 's' }} inside · used
@@ -666,7 +626,7 @@ function updateMine() {
             <input
               type="number"
               step="any"
-              :value="rangeOf(p)!.min"
+              v-draft="[shown.id, rangeOf(p)!.min]"
               aria-label="Knob from"
               data-range="min"
               @change="setRange(p, 'min', $event)"
@@ -675,7 +635,7 @@ function updateMine() {
             <input
               type="number"
               step="any"
-              :value="rangeOf(p)!.max"
+              v-draft="[shown.id, rangeOf(p)!.max]"
               aria-label="Knob to"
               data-range="max"
               @change="setRange(p, 'max', $event)"
@@ -896,13 +856,7 @@ function updateMine() {
         <div class="fold-body">
           <div v-labelled class="row">
             <label>Label</label
-            ><input
-              v-model="label"
-              type="text"
-              @input="typedLabel.input(node.id, $event)"
-              @change="saveLabel"
-              @keydown.escape="cancelLabel"
-            />
+            ><input v-draft="[node.id, node.label]" type="text" @change="saveLabel" />
           </div>
 
           <template v-if="configDefs.length">

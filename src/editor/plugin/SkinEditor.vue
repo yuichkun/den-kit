@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // How a kind of control looks: pick a skin, then tune its parameters (colours,
 // sizes, choices, pictures).
+import { vDraft } from '../inspector-draft.ts';
 import { computed } from 'vue';
 import {
   skinDef,
@@ -102,7 +103,7 @@ function param(id: string, v: SkinParamValue | null, done = true) {
         <input
           v-else
           type="text"
-          :value="String(value?.params?.[p.id] ?? p.default)"
+          v-draft="[def.name, value?.params?.[p.id] ?? p.default]"
           @change="param(p.id, ($event.target as HTMLInputElement).value)"
         />
       </div>

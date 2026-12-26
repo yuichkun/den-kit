@@ -46,6 +46,7 @@ import SkinEditor from './SkinEditor.vue';
 import StyleEditor from './StyleEditor.vue';
 import TextStyleEditor from './TextStyleEditor.vue';
 import CodeArea from '../CodeArea.vue';
+import { draftText, vDraft } from '../inspector-draft.ts';
 import { vLabelled } from '../labelled.ts';
 
 const emit = defineEmits<{
@@ -244,34 +245,19 @@ const lookTokens = (token: string, value: string | null, done = true) =>
     'Look colours',
     done ? undefined : `lt-${token}`,
   );
-const label = ref('');
-watch(
-  node,
-  n => {
-    label.value = n?.label ?? '';
-  },
-  { immediate: true },
+const {
+  text: svgDraft,
+  cancel: cancelSvg,
+  changed: svgChanged,
+} = draftText(
+  () => (element.value?.kind === 'svg' ? element.value.svg : ''),
+  () => element.value?.id,
 );
-const textDraft = ref('');
-watch(
-  element,
-  e => {
-    textDraft.value = e?.kind === 'text' ? e.text : e?.kind === 'svg' ? e.svg : '';
-  },
-  { immediate: true },
-);
-const propsDraft = ref('');
-watch(
-  element,
-  e => {
-    propsDraft.value = e?.kind === 'canvas' || e?.kind === 'code' ? JSON.stringify(e.props) : '';
-  },
-  { immediate: true },
-);
-function setProps() {
+function setProps(e: Event) {
+  const text = (e.target as HTMLInputElement).value;
   try {
     setEl(
-      { props: JSON.parse(propsDraft.value || '{}') },
+      { props: JSON.parse(text || '{}') },
       element.value?.kind === 'code' ? 'Part settings' : 'Canvas settings',
     );
   } catch {
@@ -315,13 +301,11 @@ function setProp(key: string, value: string | number | boolean | null, done = tr
   else next[key] = value;
   setEl({ props: next }, 'Part setting', done ? undefined : `prop-${key}`);
 }
-const cssDraft = ref(look.value.css ?? '');
-watch(
-  () => look.value.css,
-  c => {
-    cssDraft.value = c ?? '';
-  },
-);
+const {
+  text: cssDraft,
+  cancel: cancelCss,
+  changed: cssChanged,
+} = draftText(() => look.value.css ?? '');
 const defaultSkinControl = ref<ControlKind>('knob');
 const TOKEN_LABEL: Record<TokenName, string> = {
   bg: 'Background',
@@ -418,7 +402,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     @focusin="emit('preview-color', null)"
   >
     <!-- one decoration -->
-    <template v-if="element">
+    <template v-if="element" :key="element.id">
       <div class="section">
         <h3>
           {{ KIND_TITLE[element.kind]
@@ -428,7 +412,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           <label>Name</label
           ><input
             type="text"
-            :value="element.name ?? ''"
+            v-draft="[element.id, element.name]"
             :placeholder="element.id"
             @change="setEl({ name: ($event.target as HTMLInputElement).value || null }, 'Rename')"
           />
@@ -460,11 +444,11 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
         </div>
         <template v-if="element.kind === 'text'">
           <textarea
-            v-model="textDraft"
+            v-draft="[element.id, element.text]"
             rows="2"
             data-field="text"
             placeholder="Text ({value} shows the bound control)"
-            @change="setEl({ text: textDraft }, 'Text')"
+            @change="setEl({ text: ($event.target as HTMLTextAreaElement).value }, 'Text')"
           />
           <div v-labelled class="row">
             <label>Shows</label
@@ -514,11 +498,12 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
         </template>
         <CodeArea
           v-else-if="element.kind === 'svg'"
-          v-model="textDraft"
+          v-model="svgDraft"
+          @keydown.escape="cancelSvg"
           language="xml"
           rows="6"
           class="code"
-          @change="setEl({ svg: textDraft }, 'SVG')"
+          @change="svgChanged && setEl({ svg: svgDraft }, 'SVG')"
         />
         <template v-else-if="element.kind === 'led'">
           <div v-labelled class="row">
@@ -569,7 +554,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
           <div v-labelled class="row">
             <label>Settings</label
             ><input
-              v-model="propsDraft"
+              v-draft="[element.id, JSON.stringify(element.props)]"
               type="text"
               class="code"
               spellcheck="false"
@@ -615,7 +600,7 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
               :min="spec.min"
               :max="spec.max"
               :step="spec.step ?? 'any'"
-              :value="propValue(String(key), spec)"
+              v-draft="[element.id, propValue(String(key), spec)]"
               @change="setProp(String(key), Number(($event.target as HTMLInputElement).value))"
             />
             <input
@@ -640,14 +625,14 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
             <input
               v-else
               type="text"
-              :value="propValue(String(key), spec)"
+              v-draft="[element.id, propValue(String(key), spec)]"
               @change="setProp(String(key), ($event.target as HTMLInputElement).value)"
             />
           </div>
           <div v-if="!Object.keys(propSpecs).length" v-labelled class="row">
             <label>Settings</label
             ><input
-              v-model="propsDraft"
+              v-draft="[element.id, JSON.stringify(element.props)]"
               type="text"
               class="code"
               spellcheck="false"
@@ -711,15 +696,26 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
     </template>
 
     <!-- one control -->
-    <template v-else-if="node && control">
+    <template v-else-if="node && control" :key="node.id">
       <div class="section">
         <h3>{{ controlTypes.length ? 'Parameter' : control === 'xy' ? 'XY pad' : control }}</h3>
         <div v-labelled class="row">
           <label>Label</label
           ><input
-            v-model="label"
+            v-draft="[node.id, node.label]"
             type="text"
-            @change="commit([{ op: 'setLabel', node: node.id, label: label || null }], 'Label')"
+            @change="
+              commit(
+                [
+                  {
+                    op: 'setLabel',
+                    node: node.id,
+                    label: ($event.target as HTMLInputElement).value || null,
+                  },
+                ],
+                'Label',
+              )
+            "
           />
         </div>
         <div class="row xywh geometry">
@@ -1096,12 +1092,15 @@ const fontAssets = computed(() => Object.values(assets.value).filter(isFontAsset
         <h3>CSS</h3>
         <CodeArea
           v-model="cssDraft"
+          @keydown.escape="cancelCss"
           language="css"
           rows="5"
           class="code"
           placeholder="dk-knob::part(label) { letter-spacing: .2em }  ·  url(asset:ID) for pictures"
           data-testid="look-css"
-          @change="commit([{ op: 'setLook', look: { css: cssDraft || null } }], 'CSS')"
+          @change="
+            cssChanged && commit([{ op: 'setLook', look: { css: cssDraft || null } }], 'CSS')
+          "
         />
       </div>
     </template>

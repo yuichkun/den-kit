@@ -2,7 +2,8 @@
 // A colour: a look token (accent, fg…), #hex, rgb()/hsl() or a CSS name. The
 // swatch opens the system picker; the text takes anything valid; × goes back to
 // the default. Changes go out as you pick (`live`) and when done.
-import { computed, ref, useId, watch } from 'vue';
+import { computed, useId } from 'vue';
+import { draftText } from '../inspector-draft.ts';
 import { COLOR_TOKENS, TOKEN_DOC, colorCycle, isColor, type ColorToken } from '../../work/ui.ts';
 import { composing } from '../keys.ts';
 import { THEME_TOKENS } from '../../work/themes.ts';
@@ -22,13 +23,7 @@ const choices = computed(() =>
   COLOR_TOKENS.filter(t => !props.token || !colorCycle(props.tokens ?? {}, props.token, t)),
 );
 const emit = defineEmits<{ (e: 'update', value: string | null, done: boolean): void }>();
-const text = ref(props.value ?? '');
-watch(
-  () => props.value,
-  v => {
-    text.value = v ?? '';
-  },
-);
+const { text, cancel, changed } = draftText(() => props.value ?? '');
 const valid = computed(() => !text.value || isColor(text.value));
 const session = useSession();
 /** A control's overrides refer to each other first, then inherit the plugin's colours. */
@@ -42,6 +37,7 @@ const swatch = computed(() => {
   return isColor(color) ? color : '#888888';
 });
 function commitText() {
+  if (!changed.value) return;
   if (!text.value) emit('update', null, true);
   else if (isColor(text.value)) {
     emit('update', text.value, true);
@@ -73,6 +69,7 @@ function commitText() {
       spellcheck="false"
       :data-committed="value ?? ''"
       @change="commitText"
+      @keydown.escape="cancel"
       @keydown.enter="!composing($event) && commitText()"
     />
     <button

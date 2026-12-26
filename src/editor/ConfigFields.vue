@@ -5,8 +5,7 @@ import type { ConfigDef } from '../work/catalog.ts';
 import type { PatchNode, ConfigValue } from '../work/schema.ts';
 import { useSession } from './context.ts';
 import { vLabelled } from './labelled.ts';
-import { composing } from './keys.ts';
-import { typed, dropWhenChanged } from './inspector-draft.ts';
+import { typed, vDraft } from './inspector-draft.ts';
 import HelpLabel from './HelpLabel.vue';
 import { settingHelp } from './module-help.ts';
 const help = defineModel<string>('help', { default: '' });
@@ -21,24 +20,11 @@ function setConfig(c: ConfigDef, value: ConfigValue | null, id = node.value.id) 
   if (!r.ok) session.toast('warn', r.error.message);
   return r;
 }
-/** A number typed in a setting's field, saved for the module it was typed for (as a name is).
- * An incomplete number in an initially empty field blurs without a change event. */
-const typedConfig = typed();
-const savedConfig = computed(() => node.value && JSON.stringify(node.value.config));
 const effectiveConfig = computed(() => node.value && session.catalog.config(node.value));
-dropWhenChanged(typedConfig, () => [node.value?.id, savedConfig.value]);
-function restoreConfig(c: ConfigDef, e: Event, n = node.value) {
-  const field = e.target as HTMLInputElement;
-  field.value = String(n ? (session.catalog.config(n)[c.id] ?? '') : '');
-}
-function cancelConfig(c: ConfigDef, e: KeyboardEvent) {
-  if (composing(e)) return;
-  typedConfig.take();
-  restoreConfig(c, e);
-}
+/** An incomplete number in an initially empty field blurs without a change event. */
 function saveConfig(c: ConfigDef, e: Event) {
-  const d = typedConfig.take();
-  const n = d && session.doc.value.nodes[d.for];
+  const d = typed(e);
+  const n = session.doc.value.nodes[d.for];
   if (!n) return;
   const value = d.text.trim() === '' ? null : Number(d.text);
   const valid =
@@ -46,19 +32,11 @@ function saveConfig(c: ConfigDef, e: Event) {
       ? c.default === undefined && !(e.target as HTMLInputElement).validity.badInput
       : Number.isFinite(value);
   if (valid && setConfig(c, value, n.id).ok) return;
-  restoreConfig(c, e, n);
+  (e.target as HTMLInputElement).value = String(session.catalog.config(n)[c.id] ?? '');
 }
 </script>
 <template>
-  <!-- Keep native number drafts through unrelated redraws, such as a recompile finishing. -->
-  <div
-    v-for="c in configDefs"
-    :key="c.id"
-    v-memo="[node.id, savedConfig, c, help === 'setting:' + c.id]"
-    v-labelled
-    class="row"
-    :title="c.doc"
-  >
+  <div v-for="c in configDefs" :key="c.id" v-labelled class="row" :title="c.doc">
     <HelpLabel
       v-if="settingHelp(node.type, c)"
       :name="c.label ?? c.id"
@@ -85,14 +63,12 @@ function saveConfig(c: ConfigDef, e: Event) {
     <input
       v-else
       type="number"
-      :value="effectiveConfig?.[c.id]"
+      v-draft="[node.id, effectiveConfig?.[c.id]]"
       :placeholder="c.placeholder"
       :min="c.min"
       :max="c.max"
       :step="c.integer ? 1 : 'any'"
       :data-config="c.id"
-      @input="typedConfig.input(node.id, $event)"
-      @keydown.escape="cancelConfig(c, $event)"
       @change="saveConfig(c, $event)"
       @blur="($event.target as HTMLInputElement).validity.badInput && saveConfig(c, $event)"
     />

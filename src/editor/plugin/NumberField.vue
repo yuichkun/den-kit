@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // A number that commits on Enter or when leaving the field; ↑/↓ step (Shift ×10) and commit at once.
-import { ref, watch } from 'vue';
+import { draftText } from '../inspector-draft.ts';
 import { composing } from '../keys.ts';
 
 const props = defineProps<{
@@ -16,15 +16,10 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'update', value: number | null): void }>();
 const shown = (v: number | undefined) =>
   v === undefined ? '' : String(Math.round(v * 1000) / 1000);
-const text = ref(shown(props.value));
-watch(
-  () => props.value,
-  v => {
-    text.value = shown(v);
-  },
-);
+const { text, cancel, changed } = draftText(() => shown(props.value));
 const clamp = (v: number) => Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, v));
 function commit() {
+  if (!changed.value) return;
   if (text.value.trim() === '') {
     emit('update', null);
     return;
@@ -53,6 +48,7 @@ function key(e: KeyboardEvent) {
       :data-committed="shown(value)"
       :aria-label="label"
       @change="commit"
+      @keydown.escape="cancel"
       @keydown.enter="!composing($event) && commit()"
       @keydown="key"
     /><span v-if="unit" class="unit">{{ unit }}</span></span
