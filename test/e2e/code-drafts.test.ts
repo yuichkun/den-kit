@@ -241,11 +241,7 @@ describe('when the object being edited leaves the work', () => {
     await page.close();
   });
 
-  it('only the original codebox can take the draft when the same id and code are reused', async () => {
-    const { page, source, errors } = await openCodebox();
-    const saved = await docCode(page);
-    const edit = mk('i.in.mul(3)');
-    await source.fill(edit);
+  async function replaceCodebox(page: Page, code: string) {
     assert.equal(
       await kit(
         page,
@@ -260,10 +256,18 @@ describe('when the object being edited leaves the work', () => {
             ],
             { author: { kind: 'ai-llm', take: 'replace' } },
           ).ok,
-        saved,
+        code,
       ),
       true,
     );
+  }
+
+  it('only the original codebox can take the draft when the same id and code are reused', async () => {
+    const { page, source, errors } = await openCodebox();
+    const saved = await docCode(page);
+    const edit = mk('i.in.mul(3)');
+    await source.fill(edit);
+    await replaceCodebox(page, saved);
     assert.ok(await page.locator(notice).isVisible());
     await source.press('ControlOrMeta+Enter');
     assert.equal(await docCode(page), saved);
@@ -271,6 +275,38 @@ describe('when the object being edited leaves the work', () => {
     assert.equal(await page.locator(notice).count(), 0);
     await source.press('ControlOrMeta+Enter');
     assert.equal(await docCode(page), edit);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('keeps the original and its replacement apart when their adds leave the undo stack', async () => {
+    const { page, source, errors } = await openCodebox();
+    const saved = await docCode(page);
+    await source.fill(mk('i.in.mul(3)'));
+    // Fill the undo stack with two edits instead of hundreds.
+    await kit(page, k => {
+      k.history.limit = 2;
+    });
+    const move = (x: number) =>
+      kit(
+        page,
+        (k, x) => {
+          k.commit([{ op: 'setName', name: 'At ' + x }]);
+          k.commit([{ op: 'move', node: 'box1', pos: { x, y: 600 } }]);
+        },
+        x,
+      );
+    await move(20);
+    assert.equal(await page.locator(notice).count(), 0);
+    await replaceCodebox(page, saved);
+    assert.ok(await page.locator(notice).isVisible());
+    await kit(page, k => k.undo());
+    assert.equal(await page.locator(notice).count(), 0);
+    await kit(page, k => k.redo());
+    await move(40);
+    assert.ok(await page.locator(notice).isVisible());
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await docCode(page), saved);
     assert.deepEqual(errors, []);
     await page.close();
   });
