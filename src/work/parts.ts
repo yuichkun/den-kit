@@ -625,7 +625,7 @@ export function flatten(
       const base = Number(ownValues(ctx, target)[port] ?? def.default ?? 0);
       const shape = spreadShape(s, k, m, def, base, [...ctx.copies, k]);
       const onPart = target.type === 'kit.part' || doc.edges[edge]?.to.node !== target.id;
-      const config: PatchNode['config'] = {};
+      const config: PatchNode['config'] = onPart ? { n: m } : {};
       // Carry the knob beside the signal so the next drawing follows it even during a live edit.
       if (outer) {
         if (outer.integer) config.integer = true;

@@ -632,6 +632,7 @@ export const kitStacks: NodeDef[] = [
     stack: false,
     summary: 'Moves a signal and its reference knob together through a stack inside a part.',
     config: [
+      { id: 'n', kind: 'number', default: 2, min: 1, max: MAX_COUNT, integer: true },
       { id: 'min', kind: 'number', min: -BIG, max: BIG },
       { id: 'max', kind: 'number', min: -BIG, max: BIG },
       { id: 'integer', kind: 'boolean', default: false },
@@ -661,23 +662,24 @@ export const kitStacks: NodeDef[] = [
       };
       const x = knob(i.in!),
         b = knob(i.base!);
-      // The ratio of two gliding coefficients with positive denominators
-      // stays between the endpoint gains, even when the knob crosses zero.
-      const divisor = `select(${i.divisor}.gt(0), ${i.divisor}, f32(1))`;
-      // For a positive reference the log gain is at most logDraw / b.
-      // Use that ratio directly within f32 rounding to keep silence exact.
-      const reachesOrigin = `${b}.mul(${i.numerator}).gte(${divisor}.mul(${i.logDraw}).mul(0.999999))`;
-      const ratio = `${reachesOrigin}.and(${x}.eq(${b}).not())`;
-      // Scale both sides by an exact power of two. A quiet input times a
-      // tiny drawing can underflow before division by a tiny reference.
-      const factor = 2 ** 64;
-      const scaled = `${x}.mul(${i.logDraw}.mul(${factor})).div(select(${b}.gt(0), ${b}, f32(1)).mul(${factor}))`;
+      // Split a positive gain into two identical factors. Their product
+      // can exceed f32 even when the scaled signal fits. The intermediate
+      // magnitude lies between input and output, and equal roots give 1.
+      const rootGain = (v: string, d: string) =>
+        `${v}.sqrt().div(select(${d}.gt(0), ${d}, f32(1)).sqrt())`;
+      const scale = (value: string, root: string) => `${value}.mul(${root}).mul(${root})`;
+      const direct = rootGain(i.logDraw!, b);
+      const glide = rootGain(i.numerator!, i.divisor!);
+      // Bound the log gain by both the gliding ratio and logDraw / b.
+      // Prefer the direct ratio within f32 rounding to keep silence exact.
+      const ratio = `${b}.gt(0).and(${glide}.gte(${direct}.mul(0.9999995))).and(${x}.eq(${b}).not())`;
       const distance = `${x}.sub(${b})`;
-      const anchored = `${distance}.mul(${i.numerator}).div(${divisor}).add(${i.logDraw})`;
+      const anchored = `${scale(distance, glide)}.add(${i.logDraw})`;
       const linear = `${distance}.mul(${i.linearDraw}).add(${i.offset})`;
-      // A subnormal reference can push even a finite ratio past f32.
-      // Leave room for the sum of copies and voices.
-      const log = `select(${ratio}, ${scaled}, ${anchored}).clamp(-1e36, 1e36)`;
+      // stackSum adds all copies before normalizing. Reserve one share
+      // of the finite f32 range per copy for otherwise overflowing ratios.
+      const limit = 3.4e38 / width(node);
+      const log = `select(${ratio}, ${scale(x, direct)}, ${anchored}).clamp(${-limit}, ${limit})`;
       return {
         out: `${x}.mul(${i.scale}).add(${linear}).add(${log})`,
         knob: `${b}.mul(${i.knobScale}).add(${i.knobOffset}).add(${i.logDraw})`,

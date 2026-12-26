@@ -300,6 +300,16 @@ describe('copies sound like the same modules built by hand', () => {
       );
     }
   });
+  const attenuate = (doc: PatchDocument) => {
+    const output = Object.values(doc.edges).find(e => e.to.node === 'out1')!;
+    return apply(
+      doc,
+      { op: 'disconnect', id: output.id },
+      { op: 'addNode', node: { id: 'gain1', type: 'kit.gain', values: { gain: 1e-37 } } },
+      { op: 'connect', from: output.from, to: { node: 'gain1', port: 'in' } },
+      { op: 'connect', from: { node: 'gain1', port: 'out' }, to: output.to },
+    );
+  };
   it('preserves small inputs and keeps the largest copies finite at a subnormal reference', async () => {
     const base = 1e-44;
     const patch = bank(base, { min: 0, max: 1e6, scale: 'log' });
@@ -310,17 +320,44 @@ describe('copies sound like the same modules built by hand', () => {
       (Math.SQRT2 * 1e-12 * 1e-35) / Math.fround(base),
       0,
     );
-    // Attenuate before measuring the result of an otherwise overflowing division.
-    const large = apply(drive(patch, 1), draw(1e6));
-    const output = Object.values(large.edges).find(e => e.to.node === 'out1')!;
-    const attenuated = apply(
-      large,
-      { op: 'disconnect', id: output.id },
-      { op: 'addNode', node: { id: 'gain1', type: 'kit.gain', values: { gain: 1e-36 } } },
-      { op: 'connect', from: output.from, to: { node: 'gain1', port: 'in' } },
-      { op: 'connect', from: { node: 'gain1', port: 'out' }, to: output.to },
+    // Two copies can each fill half of the f32 sum before normalization.
+    const large = attenuate(apply(drive(patch, 1), draw(1e6)));
+    expect(peak((await render(large))[0]!)).toBeCloseTo(17 * Math.SQRT2, 5);
+  });
+  it('passes either sign through a unity log drawing even for a large intermediate signal', async () => {
+    const patch = attenuate(
+      apply(bank(1e6, { min: 0, max: 1e6, scale: 'log' }), draw(1e6), {
+        op: 'addNode',
+        node: { id: 'v1', type: 'kit.value' },
+      }),
     );
-    expect(peak((await render(attenuated))[0]!)).toBeCloseTo(Math.SQRT2, 5);
+    for (const factors of [
+      [1e6, 1e6, 100],
+      [1e6, 1e6, 1e6, 1e6, 1e6, 1e6, 10],
+    ]) {
+      const ops: Intent[] = [];
+      let source = 'v1';
+      for (const [k, b] of factors.entries()) {
+        const id = `mul${k + 1}`;
+        ops.push(
+          { op: 'addNode', node: { id, type: 'kit.mul', values: { b } } },
+          { op: 'connect', from: { node: source, port: 'out' }, to: { node: id, port: 'a' } },
+        );
+        source = id;
+      }
+      const part = apply(patch, ...ops, {
+        op: 'connect',
+        from: { node: source, port: 'out' },
+        to: { node: 'bank1', port: 'value' },
+      });
+      const direct = apply(part, { op: 'unpackPart', node: 'bank1' });
+      for (const value of [0.19, -0.19]) {
+        const input: Intent = { op: 'setValue', node: 'v1', port: 'value', value };
+        const expected = (await render(apply(direct, input)))[0]!;
+        expect(expected[0]).not.toBe(0);
+        expect(difference((await render(apply(part, input)))[0]!, expected)).toBe(0);
+      }
+    }
   });
   it('keeps a different input bounded as an outer Range moves a log drawing through zero', async () => {
     const wired = apply(
