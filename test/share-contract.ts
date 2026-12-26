@@ -61,6 +61,12 @@ export async function shareContract(
     );
     const head = await get(url, headers, 'HEAD');
     check(head.status === 200 && head.body === null, 'Wrong HEAD for ' + url);
+    const allowlist = url.startsWith(parts + '/') ? '(response-origin)' : null;
+    for (const r of [response, head])
+      check(
+        r.headers.get('connection-allowlist') === allowlist,
+        'Wrong connection policy on ' + url,
+      );
     if (expected.startsWith('upload/')) {
       check(
         head.headers.get('content-length') === String(expected.length),
@@ -72,6 +78,10 @@ export async function shareContract(
       );
       const same = await get(url, { ...headers, 'if-none-match': etag });
       check(same.status === 304 && same.body === null, 'Expected a 304 for ' + url);
+      check(
+        same.headers.get('connection-allowlist') === allowlist,
+        'Wrong 304 connection policy on ' + url,
+      );
       for (const r of [response, head, same])
         check(
           r.headers.get('cache-control') === 'no-cache' && r.headers.get('etag') === etag,

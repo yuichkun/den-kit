@@ -14,7 +14,15 @@ const page = 'https://editor.example';
 const work = `https://${'a'.repeat(32)}.work.example`;
 const asset = FILES_PATH + 'assets/kick%20drum.wav';
 
-function fixture() {
+function fixture(
+  origins = [
+    'https://api.example.com',
+    'http://insecure.example.com',
+    'https://x.example/path',
+    'https://*.example.com',
+  ],
+  proxiedWebRTC = false,
+) {
   const build = new Map([
     ['index.html', { type: 'text/html', body: '<p>Meter</p>' }],
     ['assets/part.js', { type: 'text/javascript', body: 'console.log(1)' }],
@@ -25,12 +33,8 @@ function fixture() {
     if (!file) return null;
     return {
       page,
-      origins: [
-        'https://api.example.com',
-        'http://insecure.example.com',
-        'https://x.example/path',
-        'https://*.example.com',
-      ],
+      origins,
+      proxiedWebRTC,
       workers: 'blob: ' + work + '/assets/',
       bytes: new TextEncoder().encode(file.body),
       type: file.type,
@@ -63,7 +67,7 @@ it('binds each worker policy to a fresh label, keeping the service worker script
     'index.html': { type: 'text/html' },
   });
   expect(paths).toEqual(['/assets/', '/timer.js']);
-  const policy = { page, origins: ['https://api.example'], paths };
+  const policy = { page, origins: ['https://api.example'], paths, proxiedWebRTC: false };
   const nonce = crypto.randomUUID();
   const label = await workLabel(nonce, policy);
   expect(label).toMatch(/^[a-f0-9]{32}$/);
@@ -73,6 +77,7 @@ it('binds each worker policy to a fresh label, keeping the service worker script
   expect(await verifyFile(origin, reply)).toEqual({
     page,
     origins: policy.origins,
+    proxiedWebRTC: false,
     bytes,
     type: js.type,
     workers: `blob: ${origin}/assets/ ${origin}/timer.js`,
@@ -83,8 +88,54 @@ it('binds each worker policy to a fresh label, keeping the service worker script
     { page: 'https://another.example' },
     { origins: ['https://tracker.example'] },
     { paths: ['/'] },
+    { proxiedWebRTC: true },
   ])
     expect(await verifyFile(origin, { ...reply, policy: { ...policy, ...change } })).toBeNull();
+});
+
+it('accepts the four-field label of an open browser editor without enabling proxied WebRTC', async () => {
+  const policy = { page, origins: ['https://api.example'], paths: [] };
+  const reply = { nonce: 'work-1', policy, bytes: new Uint8Array(), type: 'text/html' };
+  const origin = 'https://0a462c84e77c419db60d76d1ac73f899.work.example';
+  expect((await verifyFile(origin, reply))?.proxiedWebRTC).toBe(false);
+  const proxied = { ...policy, proxiedWebRTC: true };
+  const label = await workLabel(reply.nonce, proxied);
+  const work = `https://${label}.work.example`;
+  expect((await verifyFile(work, { ...reply, policy: proxied }))?.proxiedWebRTC).toBe(true);
+  expect(await verifyFile(work, reply)).toBeNull();
+});
+
+it('keeps parts and workers on their own origin without a valid grant, even with a proxy', async () => {
+  for (const proxied of [false, true]) {
+    for (const origins of [[], ['http://insecure.example']]) {
+      const { request } = fixture(origins, proxied);
+      for (const [path, dest] of [
+        ['/', 'iframe'],
+        ['/assets/part.js', 'worker'],
+      ] as const) {
+        const { headers } = await request(path, dest);
+        expect(headers.get('connection-allowlist')).toBe('(response-origin)');
+        expect(headers.get('content-security-policy')).toContain("connect-src 'self' blob:;");
+      }
+    }
+  }
+});
+
+it('uses the same grants for HTTPS and WebSocket and leaves WebRTC only to a filtering proxy', async () => {
+  for (const proxied of [false, true]) {
+    const { request } = fixture(
+      ['wss://live.example:8443', 'https://live.example:8443', 'https://api.example'],
+      proxied,
+    );
+    const { headers } = await request('/', 'iframe');
+    expect(headers.get('connection-allowlist')).toBe(
+      '(response-origin "https://live.example:8443/*" "https://api.example/*");redirects=allow' +
+        (proxied ? ';webrtc=allow' : ''),
+    );
+    expect(headers.get('content-security-policy')).toContain(
+      "connect-src 'self' blob: https://live.example:8443 wss://live.example:8443 https://api.example wss://api.example;",
+    );
+  }
 });
 
 it('serves the current build and assets with the approved connections and frame policy', async () => {
@@ -109,6 +160,9 @@ it('serves the current build and assets with the approved connections and frame 
     expect(headers.get('set-cookie')).toBeNull();
     expect(headers.get('access-control-allow-origin')).toBeNull();
     expect(headers.get('allow-csp-from')).toBe(page);
+    expect(headers.get('connection-allowlist')).toBe(
+      '(response-origin "https://api.example.com/*");redirects=allow',
+    );
     const csp = headers.get('content-security-policy')!;
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");

@@ -17,10 +17,19 @@ export function beforeReady(app: App) {
 
 export const AUTOPLAY_POLICY = 'document-user-activation-required';
 
-export function proxyConfig(refusePort: number, direct: readonly string[]) {
+export function proxyConfig(refusePort: number, appOrigin: string, direct: readonly string[]) {
+  const { host, port } = new URL(appOrigin);
   return {
     proxyRules: `http=127.0.0.1:${refusePort};https=127.0.0.1:${refusePort}`,
-    proxyBypassRules: [...direct].join(','),
+    // Subtract Chromium's implicit local exceptions before adding the editor,
+    // its WebSocket bridge and the work frames on the app's port.
+    proxyBypassRules: [
+      '<-loopback>',
+      appOrigin,
+      `ws://${host}`,
+      `http://*.localhost:${port}`,
+      ...direct,
+    ].join(','),
   };
 }
 
@@ -77,7 +86,7 @@ export async function applyWindowRules(options: {
         if (safe) hosts.add(new URL(safe).hostname);
       }
     }
-    return session.setProxy(proxyConfig(port, [...hosts]));
+    return session.setProxy(proxyConfig(port, appOrigin, [...hosts]));
   }
   await rules();
   // The editor can disappear before its permission revocations arrive.

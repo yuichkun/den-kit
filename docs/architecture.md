@@ -203,9 +203,12 @@ the sound to `screen`.
   and sets the [response policy](../sandbox/policy.ts). Changing those permissions gives the
   work a fresh origin. Only the boot script can install the service worker. The editor
   limits frame navigation with its own CSP and the frame's `csp` attribute.
-  The [desktop window](../desktop/window-rules.ts) also restricts navigation, devices,
-  DNS prefetching and WebRTC. The browser editor cannot enforce the WebRTC restriction,
-  which breaks [principle 2](principles.md#2-assume-the-worst-intent).
+  Code parts in the editor and shared player get a [connection allowlist](https://w3c.github.io/connection-allowlists/)
+  for their own origin and any grants. Browsers that ignore it leave WebRTC and preconnect
+  outside the work's permissions (see [usage.md](usage.md#the-browser-editor)).
+  Only a work with a grant and a filtering proxy can use WebRTC under this policy.
+  The [desktop window](../desktop/window-rules.ts) supplies the proxy and restricts
+  navigation, devices, DNS prefetching and UDP.
 - The frame talks to `screen` through the kit. The screen sends the font files selected
   by the look through that connection so the part can draw and capture its text.
 - A code part moves parameters through the kit: while editing, each move is an operation; in

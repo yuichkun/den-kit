@@ -108,26 +108,43 @@ describe('the rules the window applies', () => {
     const check = session.setPermissionCheckHandler.mock.calls[0][0];
     const midi = () => check(contents, 'midi', origin, { isMainFrame: false });
     const bypass = () => session.setProxy.mock.calls.at(-1)![0].proxyBypassRules;
+    const base =
+      '<-loopback>,http://127.0.0.1:5247,ws://127.0.0.1:5247,http://*.localhost:5247,browserpod.io';
     const allowed = {
       devices: ['midi'],
       origins: ['https://audio.example', 'https://*.bad.example'],
     };
     try {
+      expect(bypass()).toBe(base);
+      expect(contents.setWebRTCIPHandlingPolicy).toHaveBeenCalledWith('disable_non_proxied_udp');
       expect(() => permissions({ origin: appOrigin, allowed })).toThrow(/work origin/);
+      await permissions({ origin, allowed: { devices: [], origins: ['wss://live.example:8443'] } });
+      expect(bypass()).toBe(base + ',live.example');
+      await permissions({ origin, allowed: null });
+      expect(bypass()).toBe(base);
       for (const event of ['did-navigate', 'render-process-gone', 'destroyed']) {
         await permissions({ origin, allowed });
         expect(midi()).toBe(true);
-        expect(bypass()).toBe('browserpod.io,audio.example');
+        expect(bypass()).toBe(base + ',audio.example');
         contents.emit(event);
         expect(midi()).toBe(false);
-        expect(bypass()).toBe('browserpod.io');
+        expect(bypass()).toBe(base);
       }
     } finally {
       contents.emit('destroyed');
     }
   });
 
-  it('devices by work, and the proxy rules', () => {
+  it('limits local proxy exceptions to the editor, bridge and work frames on the app port', () => {
+    const direct = ['*.browserpod.io', 'api.example.com'];
+    expect(proxyConfig(4000, 'http://127.0.0.1:5299', direct)).toEqual({
+      proxyRules: 'http=127.0.0.1:4000;https=127.0.0.1:4000',
+      proxyBypassRules:
+        '<-loopback>,http://127.0.0.1:5299,ws://127.0.0.1:5299,http://*.localhost:5299,*.browserpod.io,api.example.com',
+    });
+  });
+
+  it('devices by work and valid connection origins', () => {
     expect(workPermission(['midi'], 'midi')).toBe(true);
     expect(workPermission(['midi'], 'midiSysex')).toBe(true);
     expect(workPermission(['microphone'], 'midiSysex')).toBe(false);
@@ -136,10 +153,6 @@ describe('the rules the window applies', () => {
     expect(workPermission(['microphone'], 'media', ['audio', 'video'])).toBe(false);
     expect(workPermission(['microphone', 'camera'], 'media', [])).toBe(true);
     expect(workPermission(['microphone', 'camera', 'midi'], 'geolocation')).toBe(false);
-    expect(proxyConfig(4000, ['*.browserpod.io', 'api.example.com'])).toEqual({
-      proxyRules: 'http=127.0.0.1:4000;https=127.0.0.1:4000',
-      proxyBypassRules: '*.browserpod.io,api.example.com',
-    });
     expect(validOrigin('https://api.example.com')).toBe('https://api.example.com');
     expect(validOrigin('wss://live.example.com')).toBe('wss://live.example.com');
     for (const bad of ['http://x.example', 'https://u:p@x.example', 'https://x.example/a', 'nope'])
