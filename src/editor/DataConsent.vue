@@ -36,11 +36,11 @@ onBeforeUnmount(() => {
 <template>
   <dialog
     ref="dialog"
+    closedby="none"
     tabindex="-1"
     aria-modal="true"
     aria-labelledby="data-consent-title"
     data-testid="data-consent"
-    @cancel.prevent
   >
     <h2 id="data-consent-title">{{ DATA_TITLE }}</h2>
     <p>

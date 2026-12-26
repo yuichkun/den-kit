@@ -1,8 +1,8 @@
-// Settings and New hold the editor keys but still let the person stop sound. In Settings the
-// editor's shortcuts behind it (P for the pen, Enter into a part or to the AI
-// prompt, ⌘K) do nothing, and Esc only closes it, with the pen in hand and
-// while an AI request runs, which keeps running.
+// The data question keeps the keys until Continue. Settings and New hold the editor keys
+// but still let the person stop sound. Esc closes Settings even with the pen in hand
+// or while an AI request runs, which keeps running.
 import { instrumentSession } from '../fakes/instrument-session.ts';
+import { nativeAPI } from '../helpers/desktop-shell.ts';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright';
@@ -36,6 +36,69 @@ const editor = (page: Page) =>
     inDialog: !!document.activeElement?.closest('[role=dialog]'),
   }));
 const dialogOpen = (page: Page) => page.evaluate(d => !!document.querySelector(d), DIALOG);
+
+it('keeps the first data question open on Esc and gives the keys back on Continue', async t => {
+  const page = await h.browser.newPage();
+  t.after(() => page.close());
+  await page.route(/^https?:/, route =>
+    route.request().url().startsWith(h.url) ? route.continue() : route.abort(),
+  );
+  await page.addInitScript({
+    content: `${nativeAPI(h.bridge!.token, { version: '0.1.0', update: { state: 'off' } })}
+      window.denKitShell.runtime.data = {
+        receiver: 'Example Studio', contact: 'privacy@example.com',
+        policy: 'https://example.com/privacy', crashReports: null
+      };
+      window.denKitShell.runtime.dataList = 'https://example.com/list';`,
+  });
+  await page.goto(h.url + 'desktop.html');
+  // A Playwright locator can count as a gesture and let the page cancel the first Esc.
+  const cdp = await page.context().newCDPSession(page);
+  const questionOpen = async () => {
+    const { result } = await cdp.send('Runtime.evaluate', {
+      expression: '!!document.querySelector("[data-testid=data-consent][open]")',
+      userGesture: false,
+    });
+    return result.value;
+  };
+  const deadline = Date.now() + 30_000;
+  while (!(await questionOpen())) {
+    assert.ok(Date.now() < deadline, 'the data question opens');
+    await page.waitForTimeout(50);
+  }
+  await page.keyboard.press('Escape');
+  assert.ok(await questionOpen(), 'before any click');
+  await page.getByRole('heading', { name: 'Help improve den-kit' }).click();
+  await page.keyboard.press('Escape');
+  assert.ok(await questionOpen(), 'after a click');
+  await page.keyboard.press('Escape');
+  assert.ok(await questionOpen(), 'after a click and repeated Esc');
+  assert.equal(await page.getByTestId('data-consent-usage').isChecked(), false);
+  await page.getByTestId('data-consent-continue').click();
+  await page.getByTestId('data-consent').waitFor({ state: 'detached' });
+
+  await page.waitForFunction(() => (window as any).__kit.llm.ready);
+  const start = page.getByTestId('start-describe');
+  await start.fill('build a bass');
+  await start.press('Enter');
+  await page.locator('[data-testid=ai-result][data-status=applied]').waitFor();
+  assert.equal((await waitCompiled(page)).status, 'ok');
+  const name = page.getByTestId('patch-name');
+  const original = await name.inputValue();
+  await name.fill('Renamed');
+  await name.blur();
+  assert.equal(await kit(page, k => k.doc.value.name), 'Renamed');
+  await page.keyboard.press('ControlOrMeta+z');
+  assert.equal(await name.inputValue(), original);
+  await page.keyboard.down('a');
+  assert.deepEqual(await kit(page, k => k.engine.heldNotes), [48]);
+  await page.keyboard.up('a');
+
+  const prompt = page.getByTestId('ai-input');
+  await prompt.fill('describe the patch');
+  await prompt.press('Enter');
+  await page.locator('[data-testid=ai-result][data-status=reply]').waitFor();
+});
 
 it('stops Rain Field in Settings and New without closing them or losing text', async () => {
   const { page, errors } = await openKit(h);
