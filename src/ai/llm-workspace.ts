@@ -1491,22 +1491,26 @@ export class LlmWorkspace {
     const generated = generate(doc, catalog, {
       assetFrames: (_, path) => audio.get(path)?.length,
     });
-    const effect = generated.audioIn;
+    const input: TestSignal | undefined = generated.audioIn
+      ? phrase === 'drums' || phrase === 'noise'
+        ? phrase
+        : 'chords'
+      : undefined;
+    let played = '';
     let request: Omit<RenderRequest, 'id' | 'kind' | 'messages'>;
     const base = {
       source: generated.source,
       ...compileInputs(doc, generated),
       params: { ...generated.values },
       image: this.deps.images,
+      input,
     };
-    if (effect) {
-      const input: TestSignal = phrase === 'drums' || phrase === 'noise' ? phrase : 'chords';
+    if (input && !generated.voices) {
       request = {
         ...base,
         seconds: Math.min(8, seconds ?? 4),
         events: [],
         notes: { onSamples: [], offSamples: [] },
-        input,
       };
     } else {
       const chosen: Phrase =
@@ -1516,12 +1520,10 @@ export class LlmWorkspace {
             ? PHRASES.percussion
             : phrase === 'bass'
               ? PHRASES.bass
-              : generated.voices &&
-                  doc.nodes[
-                    Object.keys(doc.nodes).find(id => doc.nodes[id]!.type === 'kit.voiceIn') ?? ''
-                  ]?.config.mode === 'poly'
+              : generated.voices?.mode === 'poly'
                 ? PHRASES.pad
                 : PHRASES.bass;
+      if (input) played = ` Played ${chosen.title} with ${input} on Audio In.`;
       const length = (chosen.quanta * 128) / 48000 + 1;
       const s = Math.min(8, seconds ?? length);
       const events = listenPhraseEvents(chosen, s);
@@ -1562,7 +1564,7 @@ export class LlmWorkspace {
       : '';
     return {
       success: true,
-      text: `${summary}${missing}\n${JSON.stringify(metrics)}`,
+      text: `${summary}${played}${missing}\n${JSON.stringify(metrics)}`,
       imageDataUrl: rendered.png ? pngDataUrl(rendered.png) : undefined,
     };
   }

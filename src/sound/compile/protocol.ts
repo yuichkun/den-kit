@@ -47,7 +47,7 @@ export interface RenderRequest {
   messages: Array<{ name: string; atQuantum: number; payload: unknown }>;
   /** Note times for attack/release measurement. */
   notes: { onSamples: number[]; offSamples: number[] };
-  /** Test material for effect patches (Audio In). */
+  /** Test signal for Audio In, alongside any MIDI events. */
   input?: TestSignal;
   /** Also draw a spectrogram PNG. */
   image: boolean;

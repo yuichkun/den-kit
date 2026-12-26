@@ -372,7 +372,7 @@ export function pngDataUrl(png: Uint8Array): string {
   return `data:image/png;base64,${btoa(s)}`;
 }
 
-// ---- test inputs for effect patches -------------------------------------------------------
+// ---- Audio In test signals ---------------------------------------------------------------
 export type TestSignal = 'chords' | 'drums' | 'noise' | 'guitar';
 
 /** A plucked-string riff (Karplus–Strong): a dry guitar to try distortion and delays on. */
@@ -390,7 +390,7 @@ const RIFF: Array<[number[], number]> = [
   [[43], 0.5],
 ];
 
-/** Deterministic stereo test material for effect patches (no randomness between runs). */
+/** Deterministic stereo test material for Audio In. */
 export function testSignal(kind: TestSignal, seconds: number, sampleRate: number): Float32Array[] {
   const n = Math.round(seconds * sampleRate);
   const l = new Float32Array(n),

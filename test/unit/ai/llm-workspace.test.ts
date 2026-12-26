@@ -8,7 +8,7 @@ import { starter } from '../../../src/work/starters.ts';
 import { applyIntents, type Intent } from '../../../src/work/ops.ts';
 import { clone, emptyDocument, type PatchDocument } from '../../../src/work/schema.ts';
 import { ASSET_CHUNKS_IN_FLIGHT } from '../../../src/sound/assets.ts';
-import { PHRASES, phraseEvents } from '../../../src/sound/phrases.ts';
+import { PHRASES, listenPhraseEvents, phraseEvents } from '../../../src/sound/phrases.ts';
 import { LlmWorkspace, type WorkspaceDeps } from '../../../src/ai/llm-workspace.ts';
 import {
   CLAIM_TOOL,
@@ -453,6 +453,34 @@ describe('LlmWorkspace', () => {
     await fx.ws.call('kit_listen', { phrase: 'drums' });
     expect(fx.renders[0]!.input).toBe('drums');
     expect(fx.renders[0]!.events).toEqual([]);
+  });
+
+  it.each([
+    ['bass', PHRASES.bass, 'chords'],
+    ['chord', PHRASES.pad, 'chords'],
+    ['hits', PHRASES.percussion, 'chords'],
+    ['chords', PHRASES.pad, 'chords'],
+    ['drums', PHRASES.percussion, 'drums'],
+    ['noise', PHRASES.pad, 'noise'],
+    [undefined, PHRASES.pad, 'chords'],
+  ] as const)('kit_listen sends notes and test audio for %s', async (phrase, notes, input) => {
+    const { ws, renders } = workspace({}, starter('pad', catalog));
+    const edit = await ws.call('kit_apply_ops', {
+      ops: [
+        { op: 'addNode', node: { id: 'in1', type: 'kit.audioIn' } },
+        {
+          op: 'connect',
+          from: { node: 'in1', port: 'right' },
+          to: { node: 'out1', port: 'right' },
+        },
+      ],
+    });
+    expect(edit.success).toBe(true);
+    const heard = await ws.call('kit_listen', { phrase, seconds: 1 });
+    expect(heard.text).toContain(`${notes.title} with ${input} on Audio In`);
+    expect(renders[0]!.input).toBe(input);
+    expect(renders[0]!.events).toEqual(listenPhraseEvents(notes, 1));
+    expect(renders[0]!.notes.offSamples.length).toBeGreaterThan(0);
   });
 
   it.each([
