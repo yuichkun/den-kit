@@ -106,9 +106,9 @@ that supports tools before opening Settings.
 
 Ask AI to change the sound or design the plugin. It can write a Codebox, import
 a public asset or build a Code Part using a package such as Three.js. Changes in one
-request usually undo together. If you publish a knob for a parameter the AI just added
-to a Part and the request continues, Undo takes back the later AI edits first, then
-your knob, then the earlier edits that added the parameter.
+request usually undo together. If you publish or edit a knob for a parameter the AI
+just added to a Part and the request continues, Undo takes back the later AI edits
+first, then your edit, then the earlier edits that added the parameter.
 See [Custom code parts](#custom-code-parts) for project setup on both Windows and macOS.
 
 The desktop app's interface is in English, and it bundles only English localizations, so Electron's menus and dialogs also appear in English.

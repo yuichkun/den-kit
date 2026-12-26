@@ -215,32 +215,23 @@ describe.each(['work file', 'patch text'] as const)('importing %s', source => {
 describe('opening a work after undoing a request that crossed a manual edit', () => {
   const drive: Intent = { op: 'addNode', node: { id: 'drive1', type: 'den.drive' } };
   const box: Intent = { op: 'addNode', node: { id: 'box1', type: 'kit.codebox' } };
-  const input: Intent = {
+  const codeboxInput = (id: string): Extract<Intent, { op: 'setCode' }> => ({
     op: 'setCode',
     node: 'box1',
     code: `import { defineSubgraph, type Node } from '@unworklet/core';
 export default defineSubgraph(() => ({
-  tick(i: { in: Node<'f32'>; level: Node<'f32'> }) { return { out: i.in.mul(i.level) }; },
+  tick(i: { in: Node<'f32'>; ${id}: Node<'f32'> }) { return { out: i.in.mul(i.${id}) }; },
 }));`,
     ports: {
       inputs: [
         { id: 'in', type: 'signal' },
-        { id: 'level', type: 'signal' },
+        { id, type: 'signal' },
       ],
       outputs: [{ id: 'out', type: 'signal' }],
     },
-  };
-  const mix: Intent = {
-    ...input,
-    code: input.code.replaceAll('level', 'mix'),
-    ports: {
-      ...input.ports!,
-      inputs: [
-        { id: 'in', type: 'signal' },
-        { id: 'mix', type: 'signal' },
-      ],
-    },
-  };
+  });
+  const input = codeboxInput('level');
+  const mix = codeboxInput('mix');
   const renameMix: Intent = { ...input, renames: { inputs: { mix: 'level' } } };
   const oldInput = { node: 'box1', port: 'mix' };
   const axes = { x: 'knob1', y: 'knob2' };
@@ -301,6 +292,23 @@ export default defineSubgraph(() => ({
         { op: 'connect', from: { node: 'filter1', port: 'out' }, to: oldInput },
       ],
       request: [{ op: 'disconnectInput', to: oldInput }, input],
+      edit: knob('box1', 'level'),
+    },
+    'publish a codebox input after renaming, disconnecting and replacing its predecessor': {
+      setup: () => [
+        box,
+        codeboxInput('amount'),
+        {
+          op: 'connect',
+          from: { node: 'filter1', port: 'out' },
+          to: { node: 'box1', port: 'amount' },
+        },
+      ],
+      request: [
+        { ...mix, renames: { inputs: { amount: 'mix' } } },
+        { op: 'disconnectInput', to: oldInput },
+        input,
+      ],
       edit: knob('box1', 'level'),
     },
     'republish a renamed codebox input after removing its old knob': {
@@ -447,48 +455,72 @@ export default defineSubgraph(() => ({
     expect(reopened.commit([{ op: 'addNode', node: { type: 'kit.gain' } }]).ok).toBe(true);
   }
 
-  it.each(['tone1', 'tone2'])('undoes publishing a new part parameter on %s in order', node => {
-    const storage = memoryStorage();
-    const s = session(storage);
-    s.restore('bass');
-    const snapshot = () => ({ ...s.doc.value, revision: 0 });
-    const ai = { author: { kind: 'ai-llm', take: 'rq' }, group: 'rq' } as const;
-    expect(
-      s.commit([
-        { op: 'makePart', ids: ['osc1', 'filter1'], name: 'Tone' },
-        { op: 'addNode', node: { id: 'lvl1', type: 'kit.gain', inside: 'tone' } },
-      ]).ok,
-    ).toBe(true);
-    const start = snapshot();
-    expect(
-      s.commit([{ op: 'addParam', part: 'tone', node: 'lvl1', port: 'gain', id: 'level' }], ai).ok,
-    ).toBe(true);
-    const parameter = snapshot();
+  it.each([
+    { node: 'tone1', control: 'manual', publish: true, move: false },
+    { node: 'tone2', control: 'manual', publish: true, move: false },
+    ...['same batch', 'same request'].flatMap(control =>
+      [true, false].flatMap(publish =>
+        [true, false].map(move => ({ node: 'tone1', control, publish, move })),
+      ),
+    ),
+  ])(
+    'undoes edits to a new part parameter on $node in order ($control, publish=$publish, move=$move)',
+    ({ node, control, publish, move }) => {
+      const storage = memoryStorage();
+      const s = session(storage);
+      s.restore('bass');
+      const snapshot = () => ({ ...s.doc.value, revision: 0 });
+      const ai = { author: { kind: 'ai-llm', take: 'rq' }, group: 'rq' } as const;
+      expect(
+        s.commit([
+          { op: 'makePart', ids: ['osc1', 'filter1'], name: 'Tone' },
+          { op: 'addNode', node: { id: 'lvl1', type: 'kit.gain', inside: 'tone' } },
+        ]).ok,
+      ).toBe(true);
+      const start = snapshot();
+      const parameter: Intent = {
+        op: 'addParam',
+        part: 'tone',
+        node: 'lvl1',
+        port: 'gain',
+        id: 'level',
+      };
+      const add: Intent[] = [];
+      if (control === 'same batch') add.push(parameter);
+      else expect(s.commit([parameter], ai).ok).toBe(true);
+      if (node === 'tone2')
+        add.push({ op: 'addNode', node: { id: node, type: 'kit.part', part: 'tone' } });
+      const doc = add.length ? applyIntents(s.doc.value, add, catalog).doc : s.doc.value;
+      const { id, intents } = controlFor(doc, catalog, { node, port: 'level', publish });
+      add.push(...intents);
+      let edit = add;
+      if (control !== 'manual') {
+        expect(s.commit(add, ai).ok).toBe(true);
+        edit = move
+          ? [{ op: 'setRect', id, rect: { ...panel, x: 200 } }]
+          : [{ op: 'setLabel', node: id, label: 'Volume' }];
+      }
+      const beforeManual = snapshot();
+      expect(s.commit(edit).ok).toBe(true);
+      const afterManual = snapshot();
+      expect(s.commit([{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }], ai).ok).toBe(
+        true,
+      );
+      const end = snapshot();
 
-    const edit: Intent[] = [];
-    if (node === 'tone2')
-      edit.push({ op: 'addNode', node: { id: node, type: 'kit.part', part: 'tone' } });
-    const doc = edit.length ? applyIntents(s.doc.value, edit, catalog).doc : s.doc.value;
-    edit.push(...controlFor(doc, catalog, { node, port: 'level', publish: true }).intents);
-    expect(s.commit(edit).ok).toBe(true);
-    const withKnob = snapshot();
-    expect(s.commit([{ op: 'setValue', node: 'gain1', port: 'gain', value: 0.2 }], ai).ok).toBe(
-      true,
-    );
-    const end = snapshot();
-
-    s.undo();
-    expect(snapshot()).toEqual(withKnob);
-    expectReopens(s, storage);
-    s.undo();
-    expect(snapshot()).toEqual(parameter);
-    s.undo();
-    expect(snapshot()).toEqual(start);
-    for (const expected of [parameter, withKnob, end]) {
-      s.redo();
-      expect(snapshot()).toEqual(expected);
-    }
-  });
+      s.undo();
+      expect(snapshot()).toEqual(afterManual);
+      expectReopens(s, storage);
+      s.undo();
+      expect(snapshot()).toEqual(beforeManual);
+      s.undo();
+      expect(snapshot()).toEqual(start);
+      for (const expected of [beforeManual, afterManual, end]) {
+        s.redo();
+        expect(snapshot()).toEqual(expected);
+      }
+    },
+  );
 
   for (const [name, { setup, request, edit, finish }] of Object.entries(scenarios))
     it(name, () => {

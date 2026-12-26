@@ -581,9 +581,27 @@ describe('undoing every step gives back the work before the request', () => {
     },
   );
 
+  const knob = (id: string): Intent => ({
+    op: 'addNode',
+    node: { id, type: 'ui.knob', panel: { x: 10, y: 10, w: 84, h: 96 } },
+  });
+
+  it.each(['ac', 'ab', 'bc', 'ca', 'abc', 'a', 'b', 'c'])(
+    'keeps the renamed knob above the layers restored after removing %s',
+    removed => {
+      const { requestUndone } = check(
+        [knob('d')],
+        [{ op: 'setLabel', node: 'd', label: 'Volume' }],
+        [...removed].map((id, i) =>
+          i === 0 ? { op: 'setPanel', node: id, panel: null } : { op: 'removeNode', id },
+        ),
+        ['a', 'b', 'c'].map(knob),
+      );
+      expect(requestUndone.ui.order).toEqual(['a', 'b', 'c', 'd']);
+    },
+  );
+
   it('restores an earlier layer under the control the person added', () => {
-    const panel = { x: 10, y: 10, w: 84, h: 96 };
-    const knob = (id: string): Intent => ({ op: 'addNode', node: { id, type: 'ui.knob', panel } });
     const { requestUndone } = check(
       [{ op: 'removeNode', id: 'a' }],
       [knob('c')],
@@ -593,20 +611,8 @@ describe('undoing every step gives back the work before the request', () => {
     expect(requestUndone.ui.order).toEqual(['a', 'b', 'c']);
   });
 
-  it('keeps a restored layer in place across separate manual additions', () => {
-    const panel = { x: 10, y: 10, w: 84, h: 96 };
-    const knob = (id: string): Intent => ({ op: 'addNode', node: { id, type: 'ui.knob', panel } });
-    const w = work([knob('a'), knob('b')]);
-    ai(w, [{ op: 'removeNode', id: 'a' }]);
-    mine(w, [knob('c')]);
-    mine(w, [knob('d')]);
-    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'Saw' }]);
-    const orders = [
-      ['a', 'b'],
-      ['a', 'b', 'c'],
-      ['a', 'b', 'c', 'd'],
-      ['b', 'c', 'd'],
-    ];
+  function checkOrders(w: ReturnType<typeof work>, layers: string[]) {
+    const orders = layers.map(ids => [...ids]);
     for (let cycle = 0; cycle < 2; cycle++) {
       for (const order of orders.slice(0, -1).reverse()) {
         expect(w.undo()).toHaveProperty('doc');
@@ -617,6 +623,35 @@ describe('undoing every step gives back the work before the request', () => {
         expect(w.state.doc.ui.order).toEqual(order);
       }
     }
+  }
+
+  it('keeps a restored layer in place across separate manual additions', () => {
+    const w = work([knob('a'), knob('b')]);
+    ai(w, [{ op: 'removeNode', id: 'a' }]);
+    mine(w, [knob('c')]);
+    mine(w, [knob('d')]);
+    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'Saw' }]);
+    checkOrders(w, ['ab', 'abc', 'abcd', 'bcd']);
+  });
+
+  it.each(['a', 'b', 'c'])('remembers where %s was before two different deletions', id => {
+    const w = work(['a', 'b', 'c'].map(knob));
+    const other = id === 'b' ? 'a' : 'b';
+    ai(w, [{ op: 'removeNode', id }]);
+    mine(w, [knob('d')]);
+    mine(w, [{ op: 'removeNode', id: other }]);
+    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'Saw' }]);
+    const kept = 'abcd'.replace(other, '');
+    checkOrders(w, ['abc', 'abcd', kept, kept.replace(id, '')]);
+  });
+
+  it('keeps a manual arrangement when undoing a separate rename', () => {
+    const w = work(['a', 'b', 'c'].map(knob));
+    ai(w, [knob('d')]);
+    mine(w, [{ op: 'arrange', ids: ['a'], to: 'front' }]);
+    mine(w, [{ op: 'setLabel', node: 'd', label: 'Volume' }]);
+    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'Saw' }]);
+    checkOrders(w, ['abc', 'bca', 'bcda', 'bcda']);
   });
 
   it('keeps a patch-only pad published when the person links its axes', () => {
@@ -690,38 +725,48 @@ describe('undoing every step gives back the work before the request', () => {
     }
   });
 
-  it('undoes a temporary signal source disconnected before publishing the new input', () => {
-    const w = work([{ op: 'addNode', node: { id: 'box1', type: 'kit.codebox' } }]);
-    const before = snap(w.state.doc);
-    const to = { node: 'box1', port: 'in' };
-    ai(w, [
-      { op: 'addNode', node: { id: 'lfo1', type: 'den.lfo' } },
-      { op: 'connect', from: { node: 'lfo1', port: 'out' }, to },
-    ]);
-    ai(w, [{ op: 'disconnectInput', to }]);
-    ai(w, [
-      {
-        op: 'setCode',
-        node: 'box1',
-        code: 'x',
-        ports: { inputs: [{ id: 'level', type: 'signal' }], outputs: [] },
-      },
-    ]);
-    const binding = { node: 'box1', port: 'level' };
-    mine(w, [{ op: 'addNode', node: { id: 'knob1', type: 'ui.knob', binding } }]);
-    ai(w, [{ op: 'setLabel', node: 'osc1', label: 'Saw' }]);
-    const end = snap(w.state.doc);
-    expect(w.undo()).toHaveProperty('doc');
-    const kept = snap(w.state.doc);
-    expect(kept.nodes.lfo1).toBeUndefined();
-    expect(kept.nodes.knob1?.binding).toEqual(binding);
-    expect(w.undo()).toHaveProperty('doc');
-    expect(snap(w.state.doc)).toEqual(before);
-    for (const expected of [kept, end]) {
-      w.redo();
-      expect(snap(w.state.doc)).toEqual(expected);
-    }
-  });
+  it.each([false, true])(
+    'undoes both ends of a temporary connection (rename source: %s)',
+    rename => {
+      const w = work([{ op: 'addNode', node: { id: 'box1', type: 'kit.codebox' } }]);
+      const before = snap(w.state.doc);
+      const to = { node: 'box1', port: 'in' };
+      ai(w, [
+        { op: 'addNode', node: { id: 'source', type: rename ? 'ui.knob' : 'den.lfo' } },
+        { op: 'connect', from: { node: 'source', port: 'out' }, to },
+      ]);
+      ai(w, [{ op: 'disconnectInput', to }]);
+      ai(w, [
+        {
+          op: 'setCode',
+          node: 'box1',
+          code: 'x',
+          ports: { inputs: [{ id: 'level', type: 'signal' }], outputs: [] },
+        },
+      ]);
+      const binding = { node: 'box1', port: 'level' };
+      mine(w, [{ op: 'addNode', node: { id: 'knob1', type: 'ui.knob', binding } }]);
+      if (rename) mine(w, [{ op: 'setLabel', node: 'source', label: 'Manual' }]);
+      ai(w, [{ op: 'setLabel', node: 'osc1', label: 'Saw' }]);
+      const end = snap(w.state.doc);
+      expect(w.undo()).toHaveProperty('doc');
+      const renamed = snap(w.state.doc);
+      if (rename) {
+        expect(renamed.nodes.source?.label).toBe('Manual');
+        expect(w.undo()).toHaveProperty('doc');
+      }
+      const kept = snap(w.state.doc);
+      expect(kept.nodes.source).toBeUndefined();
+      expect(kept.edges).toEqual({});
+      expect(kept.nodes.knob1?.binding).toEqual(binding);
+      expect(w.undo()).toHaveProperty('doc');
+      expect(snap(w.state.doc)).toEqual(before);
+      for (const expected of rename ? [kept, renamed, end] : [kept, end]) {
+        w.redo();
+        expect(snap(w.state.doc)).toEqual(expected);
+      }
+    },
+  );
 
   it('a value the person sets on a module the AI added', () => {
     check(

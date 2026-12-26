@@ -61,7 +61,7 @@ export interface Transaction {
   merged?: string[];
   /** Operations of another step that an undo left in place and that joined this one: not its author's own. */
   carried?: ResolvedOp[];
-  /** The original layers when a partial undo splits an order edit from its control. */
+  /** Layer order before this step after an interleaved request was split. */
   carriedOrder?: string[];
 }
 
@@ -222,7 +222,20 @@ export class History {
         )
           keys.push(`node:${op.node}`);
       }
-      if (crossed.some(op => keysOf(op).some(k => keys.some(key => overlaps(k, key)))))
+      // A manual edit can use the changed port indirectly through a control,
+      // a cable or an XY pad added in this request. Follow those references
+      // until none of the remaining operations share a key with them.
+      const links = ops.map(keysOf);
+      const affected = new Set(keys);
+      for (const key of affected) {
+        for (let i = links.length - 1; i >= 0; i--) {
+          if (!links[i]!.some(k => overlaps(key, k))) continue;
+          for (const k of links[i]!) affected.add(k);
+          links.splice(i, 1);
+        }
+      }
+      const dependencies = [...affected];
+      if (crossed.some(op => keysOf(op).some(k => dependencies.some(key => overlaps(k, key)))))
         return false;
     }
     // A reordered undo may restore a removed module while a later addition still occupies its slot.
@@ -257,10 +270,14 @@ export class History {
     // The earliest step that needs each operation also takes its prerequisites.
     // Plan this before applying anything, so a refused undo changes no history.
     const left = new Map<number, number>();
+    // A temporary cable can disappear with its source only if its creation
+    // and removal are both undone. Decide after following all dependencies.
+    const pairs: Array<{ add: number; remove: number; host: number }> = [];
     const keep = (i: number, host: number) => {
       if (left.has(i) && left.get(i)! <= host) return;
       left.set(i, host);
-      for (const j of prerequisites(tx.ops, stamps, i)) keep(j, host);
+      const pair = (add: number, remove: number) => pairs.push({ add, remove, host });
+      for (const j of prerequisites(tx.ops, stamps, i, pair)) keep(j, host);
       // Keep a new module where it was when the person used it, and a
       // control wired to what it drove then. Later edits can still go.
       const op = tx.ops[i]!;
@@ -296,6 +313,13 @@ export class History {
       );
       keep(i, host);
     }
+    for (const { add, remove, host } of pairs) {
+      const from = left.get(add);
+      const to = left.get(remove);
+      // A disconnect must never outlive the operation that created its cable.
+      if (to !== undefined) keep(add, to);
+      else if (from !== undefined) keep(remove, Math.max(from, host));
+    }
     const undone = tx.ops.filter((_, i) => !left.has(i));
     const inverse = undone.map(invert).reverse();
     let next: PatchDocument;
@@ -305,17 +329,19 @@ export class History {
     } catch {
       return { error: dependsOn(tx) };
     }
-    // A restored control can be absent from intervening order edits. Keep its
-    // place through those edits, or use its original slot if it just returned.
-    const restored = orderBefore(undone);
-    const slots = tx.carriedOrder ?? (left.size ? orderBefore(tx.ops) : undefined);
-    if (restored) next.ui.order = restoreSlots(next.ui.order, doc.ui.order, restored);
-    if (slots) next.ui.order = restoreSlots(next.ui.order, slots, doc.ui.order);
+    const orders = left.size
+      ? splitOrders(this.undoStack, tx, left)
+      : new Map<Transaction, string[]>();
+    const orderBefore = orders.get(tx) ?? tx.carriedOrder;
+    if (orderBefore) {
+      const visible = new Set(next.ui.order);
+      next.ui.order = [...orderBefore.filter(id => visible.delete(id)), ...visible];
+    }
     const problem = options.check?.(next);
     if (problem) return { error: dependsOn(tx) };
     // The stack order and a control in it can join different steps. Each
     // step must restore its own order or redo puts the control on top.
-    if (left.size || tx.carried?.length || restored) {
+    if (left.size || tx.carried?.length || orderBefore) {
       const order = doc.ui.order;
       const last = undone.findLast(op => op.op === 'setUi' && op.field === 'order');
       const replay = last?.op === 'setUi' ? (last.to as string[]) : next.ui.order;
@@ -326,22 +352,17 @@ export class History {
       }
     }
     this.undoStack.pop();
+    for (const [step, order] of orders) if (step !== tx) step.carriedOrder ??= order;
     tx.ops.forEach((op, i) => {
       const host = left.get(i);
-      if (host === undefined || host < 0) return;
-      const step = this.undoStack[host]!;
-      this.carry(step, op, stamps[i]!, txIds(tx));
-      if (
-        (op.op === 'setField' && op.field === 'panel' && !op.to) ||
-        (op.op === 'removeNode' && op.node.panel)
-      )
-        step.carriedOrder ??= slots;
+      if (host !== undefined && host >= 0)
+        this.carry(this.undoStack[host]!, op, stamps[i]!, txIds(tx));
     });
     const redo = {
       ...tx,
       ops: undone,
       stamps: undone.map(() => next.revision),
-      carriedOrder: slots,
+      carriedOrder: orderBefore,
     };
     this.redoStack.push(redo);
     this.changes.record(
@@ -404,27 +425,52 @@ export class History {
   }
 }
 
-function orderBefore(ops: ResolvedOp[]) {
-  const first = ops.find(op => op.op === 'setUi' && op.field === 'order');
-  return first?.op === 'setUi' ? (first.from as string[]) : undefined;
-}
-
-/** Return missing layers to their slots without rearranging the layers the step knew about. */
-function restoreSlots(order: string[], source: string[], known: string[]) {
-  const visible = new Set(order);
-  const covered = new Set(known);
-  const slots = source.filter(id => visible.has(id));
-  const missing = new Set(slots.filter(id => !covered.has(id)));
-  if (!missing.size) return order;
-  const result = order.filter(id => !missing.has(id));
-  slots.forEach((id, index) => {
-    if (missing.has(id)) result.splice(index, 0, id);
-  });
-  return result;
+/** Replay the stack edits in time order, remembering the layers before each
+ * surviving step. Keep absent layers in the sequence until replay determines
+ * which controls are visible. A later undo can bring several of them back. */
+function splitOrders(stack: Transaction[], tx: Transaction, left: Map<number, number>) {
+  const before = new Map<Transaction, string[]>();
+  const first = tx.ops.findIndex(op => op.op === 'setUi' && op.field === 'order');
+  const start = tx.ops[first];
+  if (start?.op !== 'setUi') return before;
+  const since = stampsOf(tx)[first]!;
+  const timeline = stack
+    .flatMap(step => {
+      const stamps = stampsOf(step);
+      return step.ops.flatMap((op, i) => {
+        const stamp = stamps[i]!;
+        if (stamp < since) return [];
+        // Only an actual layer edit can advance a later step's place in this timeline.
+        if (step === tx && (op.op !== 'setUi' || op.field !== 'order')) return [];
+        const owner = step === tx ? stack[left.get(i) ?? -1] : step;
+        return [{ op, stamp, owner }];
+      });
+    })
+    .sort((a, b) => a.stamp - b.stamp);
+  let order = tx.carriedOrder ?? (start.from as string[]);
+  for (const { op, owner } of timeline) {
+    if (owner && !before.has(owner)) before.set(owner, order);
+    if (op.op !== 'setUi' || op.field !== 'order') continue;
+    const to = op.to as string[];
+    // A control can survive even when its order edit belongs to the undone step.
+    order = [...new Set([...order, ...to])];
+    if (owner) {
+      const present = new Set(to);
+      let i = 0;
+      order = order.map(id => (present.has(id) ? to[i++]! : id));
+    }
+  }
+  before.set(tx, order);
+  return before;
 }
 
 /** Which operations in the same request a kept operation needs, even within one commit. */
-function prerequisites(ops: ResolvedOp[], stamps: number[], i: number): number[] {
+function prerequisites(
+  ops: ResolvedOp[],
+  stamps: number[],
+  i: number,
+  pair: (add: number, remove: number) => void,
+): number[] {
   const op = ops[i]!;
   const needed: number[] = [];
   // Glide and spread replace the settings for all inputs together.
@@ -468,15 +514,21 @@ function prerequisites(ops: ResolvedOp[], stamps: number[], i: number): number[]
     // Keep those removals with the declaration, even across request steps.
     const [field, ...ports] = keysOf(op);
     const writes = op.op === 'setField' ? [field, `node:${op.node}/code`] : [field];
-    const temporary = new Set<string>();
+    const created = new Map<string, number>();
     ops.forEach((other, j) => {
       if (j === i || (j > i && stamps[i] !== stamps[j])) return;
-      // A temporary cable and its source can go if the request also removed it.
       if (other.op === 'addEdge' && stamps[i] !== stamps[j]) {
-        temporary.add(other.edge.id);
+        created.set(other.edge.id, j);
         return;
       }
-      if (other.op === 'removeEdge' && temporary.delete(other.edge.id)) return;
+      if (other.op === 'removeEdge') {
+        const add = created.get(other.edge.id);
+        created.delete(other.edge.id);
+        if (add !== undefined) {
+          if (keysOf(other).some(k => ports.includes(k))) pair(add, j);
+          return;
+        }
+      }
       const keys = keysOf(other);
       // Renaming or dropping an input also moves its glide and spread.
       if (
