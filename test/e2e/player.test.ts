@@ -1295,6 +1295,77 @@ describe('the player page', () => {
     await player.close();
   });
 
+  it('explains a safety mute until the feedback knob is turned back', async () => {
+    const { page, errors } = await openKit(h);
+    await waitCompiled(page);
+    // A little signal plus the previous sample times the feedback gain. Above unity it runs away.
+    const added = await page.evaluate(() => {
+      const k = window.__kit;
+      const result = k.commit([
+        { op: 'addNode', node: { id: 'sum', type: 'kit.add', values: { a: 0.01 } } },
+        { op: 'addNode', node: { id: 'memory', type: 'kit.history' } },
+        { op: 'addNode', node: { id: 'feedback', type: 'kit.gain', values: { gain: 0.5 } } },
+        { op: 'connect', from: { node: 'sum', port: 'out' }, to: { node: 'memory', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'memory', port: 'out' },
+          to: { node: 'feedback', port: 'in' },
+        },
+        { op: 'connect', from: { node: 'feedback', port: 'out' }, to: { node: 'sum', port: 'b' } },
+        {
+          op: 'connect',
+          from: { node: 'sum', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+      ]);
+      k.selection.value = ['feedback'];
+      return result.ok;
+    });
+    assert.ok(added);
+    await page.locator('[data-expose=gain]').first().click();
+    await waitCompiled(page);
+    const files = new Map(
+      [...entriesOf(await exportBytes(page))]
+        .filter(([p]) => p.startsWith('build/'))
+        .map(([p, data]) => [p.slice('build/'.length), data] as const),
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+
+    const player = await h.browser.newPage();
+    await player.goto(await serve(files, ISOLATED));
+    await player.getByTestId('player-start').click();
+    await waitPlaying(player);
+    const knob = player.locator('dk-knob');
+    const muted = player.getByRole('status').filter({ hasText: 'Sound is muted' });
+    assert.equal(await muted.isVisible(), false);
+    await knob.press('End');
+    const waitMuted = () =>
+      player.waitForFunction(() => (window as any).__player.engine.healthMuted, null, {
+        timeout: 10000,
+      });
+    await waitMuted();
+    await muted.waitFor({ timeout: 5000 });
+    assert.match(await muted.innerText(), /control.*reload/i);
+    await player.keyboard.press('a');
+    assert.ok(await muted.isVisible(), 'a note cannot undo the safety mute');
+    await knob.press('PageDown');
+    await waitMuted();
+    assert.ok(await muted.isVisible(), 'the feedback is still above unity');
+    await knob.press('Home');
+    assert.equal(await knob.getAttribute('value'), '0');
+    // Keep adjusting the knob within the safe range. The notice clears even while it moves.
+    const end = Date.now() + 5000;
+    while ((await muted.isVisible()) && Date.now() < end) {
+      await knob.press('ArrowUp', { delay: 75 });
+      await knob.press('ArrowDown', { delay: 75 });
+    }
+    assert.equal(await muted.isVisible(), false);
+    assert.ok((await peak(player)) > 0.001, 'the sound is back with feedback turned down');
+    await player.close();
+  });
+
   it('offers Click to play again after the audio device closes', async () => {
     const player = await playing();
     // The device goes away under the sound: the player did not close it.

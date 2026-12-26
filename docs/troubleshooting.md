@@ -20,8 +20,10 @@ den-kit starts its sound on the first click or key press. What it shows, and wha
   names a path the work does not have, so it plays nothing. Paths match exactly, letter
   case included, and start with `assets/`; the mark names the asset it likely means.
 - **Sound is muted** at the top of the view: the patch kept making runaway or invalid audio,
-  often from a feedback loop. Change the patch or undo, and the sound comes back. Press
-  `Ctrl+.` on Windows or `⌘.` on Mac to turn it back on. To disable automatic muting, turn off **Mute runaway sound** in **Settings** → **Sound**.
+  often from a feedback loop. On a shared or exported page, move the last control back or
+  reload the page to restore the original settings. In the editor, change the patch, undo
+  or press `Ctrl+.` on Windows or `⌘.` on Mac to try again. To disable automatic muting, turn
+  off **Mute runaway sound** in **Settings** → **Sound**.
 - **Sound is stopped** at the top of the view: `Ctrl+.` on Windows or `⌘.` on Mac stopped it.
   Play a note, change the
   patch, choose an **Input** or open another work, and the sound comes back.
