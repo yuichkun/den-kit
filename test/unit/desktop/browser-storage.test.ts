@@ -1,6 +1,6 @@
 // The Storage of the development host's page: records and the contents of work files in
 // IndexedDB, records an earlier den-kit kept in localStorage moved there when they are written,
-// and records in localStorage where IndexedDB cannot be opened. What the page keeps in
+// and records in localStorage in browsers without IndexedDB. What the page keeps in
 // localStorage itself stays there. What the database refuses is not reported as kept, and the
 // contents kept can be listed and removed. What is saved as the page goes away is kept even
 // while a write before it is still on its way.
@@ -361,6 +361,42 @@ describe("the development host's storage", () => {
     expect(await storage.read('den-kit:editor:work')).toBe('a');
     await storage.remove('den-kit:editor:work');
     expect(local.length).toBe(0);
+  });
+
+  it('reports an unreadable work and refuses to save over it until IndexedDB opens again', async () => {
+    let refused = false;
+    const { factory } = database(undefined, () => refused);
+    const store = local();
+    const failed = vi.fn();
+    const start = () => hostRecords(browserStorage(store, factory), 'den-kit:', failed);
+    const first = await start();
+    first.setItem(WORK, 'old work');
+    await first.flush();
+
+    refused = true;
+    const second = await start();
+    expect(second.unread()).toBe(true);
+    second.setItem(WORK, 'new work');
+    expect(failed).toHaveBeenCalledWith(WORK);
+    expect(await second.kept(WORK)).toBe(false);
+    expect(store.getItem(WORK)).toBeNull();
+
+    refused = false;
+    const third = await start();
+    expect(third.getItem(WORK)).toBe('old work');
+  });
+
+  it('leaves localStorage alone when only the records database fails to open', async () => {
+    const { factory } = database(undefined, name => name === RECORDS_DB);
+    const store = local();
+    store.setItem(PARTS, 'parts');
+    const storage = browserStorage(store, factory);
+    await expect(storage.keys('den-kit:')).rejects.toThrow();
+    await expect(storage.read(PARTS)).rejects.toThrow();
+    await expect(storage.write(WORK, 'work')).rejects.toThrow();
+    await expect(storage.remove(PARTS)).rejects.toThrow();
+    expect(store.getItem(WORK)).toBeNull();
+    expect(store.getItem(PARTS)).toBe('parts');
   });
 
   it('keeps what is saved as the page goes away, though the write before it is still on its way', async () => {

@@ -4,9 +4,10 @@
 // an earlier den-kit kept in localStorage moves to IndexedDB when it is next
 // written. Records written as the page goes away go to a database of their own,
 // and copies of the writes it lets go then to another, so what it saves as it
-// goes never waits for a write still on its way. Without IndexedDB (a private
-// window) records stay in localStorage and contents in memory. In the desktop
-// app: the main process's files in the app's data folder (desktop/storage.ts).
+// goes never waits for a write still on its way. Without IndexedDB, records
+// stay in localStorage and contents in memory. If IndexedDB cannot open the
+// records database, the page reports the failure and leaves the records alone.
+// In the desktop app: the main process's files in the app's data folder (desktop/storage.ts).
 import type { Storage } from '../../src/host/index.ts';
 import type { DesktopAPI } from './api.ts';
 
@@ -258,7 +259,6 @@ function idbRecords(
   };
 }
 
-/** Records in localStorage, where IndexedDB cannot be opened. */
 function localRecords(
   store: globalThis.Storage,
 ): Pick<Storage, 'read' | 'write' | 'remove' | 'keys'> {
@@ -284,7 +284,14 @@ export function browserStorage(
     openDatabase(factory, LEAVING_DB, RECORDS),
     openDatabase(factory, LET_GO_DB, RECORDS),
   ]).then(([d, saved, letGo]) => {
-    if (!d) return localRecords(store);
+    if (!factory) return localRecords(store);
+    if (!d) {
+      // A record saved in localStorage here would be hidden when the database opens again.
+      const unavailable = async () => {
+        throw new Error('The saved records could not be opened.');
+      };
+      return { read: unavailable, write: unavailable, remove: unavailable, keys: unavailable };
+    }
     const opened = saved ?? letGo;
     return idbRecords(d, opened && { saved: saved ?? opened, letGo: letGo ?? opened }, store, page);
   });
@@ -319,7 +326,7 @@ export function browserStorage(
     },
     async writeContent(hash, bytes) {
       const d = await db;
-      // Without IndexedDB (a private window) contents stay in memory, as the header says.
+      // Keep files available for export even when the contents database cannot open.
       if (!d) {
         memory.set(hash, bytes);
         return;
