@@ -534,6 +534,7 @@ export const kitParts: NodeDef[] = [
   },
 ];
 
+const MAX_F32 = (2 - 2 ** -23) * 2 ** 127;
 const lit = (x: number) => `f32(${x})`;
 const width = (node: PatchNode) =>
   Math.max(1, Math.min(MAX_COUNT, Math.floor(Number(node.config.n ?? 1)) || 1));
@@ -632,7 +633,6 @@ export const kitStacks: NodeDef[] = [
     stack: false,
     summary: 'Moves a signal and its reference knob together through a stack inside a part.',
     config: [
-      { id: 'n', kind: 'number', default: 2, min: 1, max: MAX_COUNT, integer: true },
       { id: 'min', kind: 'number', min: -BIG, max: BIG },
       { id: 'max', kind: 'number', min: -BIG, max: BIG },
       { id: 'integer', kind: 'boolean', default: false },
@@ -662,24 +662,27 @@ export const kitStacks: NodeDef[] = [
       };
       const x = knob(i.in!),
         b = knob(i.base!);
-      // Split a positive gain into two identical factors. Their product
-      // can exceed f32 even when the scaled signal fits. The intermediate
-      // magnitude lies between input and output, and equal roots give 1.
-      const rootGain = (v: string, d: string) =>
-        `${v}.sqrt().div(select(${d}.gt(0), ${d}, f32(1)).sqrt())`;
-      const scale = (value: string, root: string) => `${value}.mul(${root}).mul(${root})`;
-      const direct = rootGain(i.logDraw!, b);
-      const glide = rootGain(i.numerator!, i.divisor!);
+      // Like kit.scale, multiply by a single f32 gain before rounding an
+      // integer. For positive f32 operands up to BIG the ratio can reach
+      // 2^169 in either direction. Beyond 2^±96, shift it by 64 bits
+      // towards one, then undo the shift after multiplication.
+      const gain = (value: string, numerator: string, denominator: string) => {
+        const wide = (a: string, b: string) => `${a}.mul(${2 ** -96}).gt(${b})`;
+        const small = `select(${wide(denominator, numerator)}, ${lit(2 ** 64)}, f32(1))`;
+        const shift = `select(${wide(numerator, denominator)}, ${lit(2 ** -64)}, ${small})`;
+        return `${value}.mul(${numerator}.mul(${shift}).div(${denominator})).div(${shift})`;
+      };
+      const positive = (d: string) => `select(${d}.gt(0), ${d}, f32(1))`;
+      const divisor = positive(i.divisor!);
       // Bound the log gain by both the gliding ratio and logDraw / b.
       // Prefer the direct ratio within f32 rounding to keep silence exact.
-      const ratio = `${b}.gt(0).and(${glide}.gte(${direct}.mul(0.9999995))).and(${x}.eq(${b}).not())`;
+      const reachesOrigin = `${b}.mul(${i.numerator}).gte(${divisor}.mul(${i.logDraw}).mul(0.999999))`;
+      const ratio = `${b}.gt(0).and(${reachesOrigin}).and(${x}.eq(${b}).not())`;
+      const direct = gain(x, i.logDraw!, positive(b));
       const distance = `${x}.sub(${b})`;
-      const anchored = `${scale(distance, glide)}.add(${i.logDraw})`;
+      const anchored = `${gain(distance, i.numerator!, divisor)}.add(${i.logDraw})`;
       const linear = `${distance}.mul(${i.linearDraw}).add(${i.offset})`;
-      // stackSum adds all copies before normalizing. Reserve one share
-      // of the finite f32 range per copy for otherwise overflowing ratios.
-      const limit = 3.4e38 / width(node);
-      const log = `select(${ratio}, ${scale(x, direct)}, ${anchored}).clamp(${-limit}, ${limit})`;
+      const log = `select(${ratio}, ${direct}, ${anchored}).clamp(${-MAX_F32}, ${MAX_F32})`;
       return {
         out: `${x}.mul(${i.scale}).add(${linear}).add(${log})`,
         knob: `${b}.mul(${i.knobScale}).add(${i.knobOffset}).add(${i.logDraw})`,
@@ -699,10 +702,15 @@ export const kitStacks: NodeDef[] = [
     inputs: (node: PatchNode) => many(node),
     outputs: [out()],
     prim: (i, node) => {
-      const n = width(node),
-        terms = Array.from({ length: n }, (_, k) => i[`in${k}`]!);
+      // Shift every term by the same power of two before adding in cable
+      // order. This preserves ordinary f32 rounding while keeping even the
+      // unnormalized sum finite. Restore that scale during normalization.
+      const n = width(node);
+      const shift = 2 ** Math.ceil(Math.log2(n));
+      const terms = Array.from({ length: n }, (_, k) => `${i[`in${k}`]}.mul(${lit(1 / shift)})`);
+      const sum = terms.reduce((s, t) => `${s}.add(${t})`);
       return {
-        out: `${terms.reduce((sum, t) => `${sum}.add(${t})`)}.mul(${lit(1 / Math.sqrt(n))})`,
+        out: `${sum}.mul(${lit(1 / Math.sqrt(n))}).mul(${lit(shift)}).clamp(${-MAX_F32}, ${MAX_F32})`,
       };
     },
   },

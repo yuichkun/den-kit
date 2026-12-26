@@ -300,16 +300,45 @@ describe('copies sound like the same modules built by hand', () => {
       );
     }
   });
-  const attenuate = (doc: PatchDocument) => {
+  const attenuate = (doc: PatchDocument, gain = 1e-37, id = 'gain1') => {
     const output = Object.values(doc.edges).find(e => e.to.node === 'out1')!;
     return apply(
       doc,
       { op: 'disconnect', id: output.id },
-      { op: 'addNode', node: { id: 'gain1', type: 'kit.gain', values: { gain: 1e-37 } } },
-      { op: 'connect', from: output.from, to: { node: 'gain1', port: 'in' } },
-      { op: 'connect', from: { node: 'gain1', port: 'out' }, to: output.to },
+      { op: 'addNode', node: { id, type: 'kit.gain', values: { gain } } },
+      { op: 'connect', from: output.from, to: { node: id, port: 'in' } },
+      { op: 'connect', from: { node: id, port: 'out' }, to: output.to },
     );
   };
+  it('rounds log drawings at the same half integers as a direct cable', async () => {
+    const patch = apply(bank(2, { min: 1, max: 16, scale: 'log', integer: true }), draw(1));
+    const face = apply(patch, ...faceIntents(patch, catalog, 'bank1').intents);
+    const source = Object.values(face.edges).find(e => e.to.node === 'bank1')!.from;
+    for (const value of [3, 9, 13]) {
+      const wired = drive(patch, value);
+      const direct = apply(wired, { op: 'unpackPart', node: 'bank1' });
+      const turned = apply(face, { op: 'setValue', node: source.node, port: 'value', value });
+      const expected = (await render(direct))[0]!;
+      expect(expected[0]).toBeCloseTo(Math.round(value / 2) * Math.SQRT2, 5);
+      for (const doc of [wired, turned])
+        expect(difference((await render(doc))[0]!, expected)).toBe(0);
+    }
+  });
+  it('normalizes each nested sum without overflowing the intermediate total', async () => {
+    const outer = attenuate(
+      apply(drive(bank(1e-35, { min: 0, max: 2000, scale: 'log' }), 0.9), draw(1300), {
+        op: 'setCount',
+        node: 'bank1',
+        count: 2,
+      }),
+    );
+    const doc = attenuate(outer, 0.01, 'gain2');
+    // Each leaf reaches ±1.3e38. The second unscaled sum would reach ±3.68e38.
+    const input = (value: number) =>
+      apply(doc, { op: 'setValue', node: 'v1', port: 'value', value });
+    await checkGlide(doc, input(1), 0.234, 0.26);
+    await checkGlide(input(-0.9), input(-1), -0.234, -0.26);
+  });
   it('preserves small inputs and keeps the largest copies finite at a subnormal reference', async () => {
     const base = 1e-44;
     const patch = bank(base, { min: 0, max: 1e6, scale: 'log' });
@@ -320,9 +349,12 @@ describe('copies sound like the same modules built by hand', () => {
       (Math.SQRT2 * 1e-12 * 1e-35) / Math.fround(base),
       0,
     );
-    // Two copies can each fill half of the f32 sum before normalization.
+    // Only the final normalized sum is limited to the finite f32 range.
     const large = attenuate(apply(drive(patch, 1), draw(1e6)));
-    expect(peak((await render(large))[0]!)).toBeCloseTo(17 * Math.SQRT2, 5);
+    expect(peak((await render(large))[0]!)).toBeCloseTo(
+      3.4028234663852886e38 * Math.fround(1e-37),
+      5,
+    );
   });
   it('passes either sign through a unity log drawing even for a large intermediate signal', async () => {
     const patch = attenuate(
