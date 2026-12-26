@@ -154,6 +154,128 @@ describe('code editors and changes to the work', () => {
   });
 });
 
+describe('when the object being edited leaves the work', () => {
+  for (const [kind, open, read] of [
+    ['codebox', openCodebox, docCode],
+    ['canvas', openCanvas, canvasCode],
+  ] as const) {
+    it(`${kind}: undo keeps the draft, redo lets it apply to the restored object`, async () => {
+      const { page, source, errors } = await open();
+      const editor = page.getByTestId(`${kind}-editor`);
+      const edit = `${await source.inputValue()}\n// in progress`;
+      await source.fill(edit);
+      if (kind === 'codebox') await editor.getByRole('button', { name: '+ input' }).click();
+      else await editor.locator('header').click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press('ControlOrMeta+z');
+      assert.match(await editor.getByRole('alert').innerText(), /no longer in the current work/);
+      assert.equal(await source.inputValue(), edit);
+      assert.ok(await editor.locator('header button.primary').isDisabled());
+      assert.ok(await editor.getByRole('button', { name: 'Template' }).isDisabled());
+      await source.press('ControlOrMeta+Enter');
+      await source.press('Escape');
+      assert.equal(await page.locator(action('apply')).count(), 0);
+      await page.click(action('keep'));
+      await editor.locator('header').click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press('ControlOrMeta+Shift+z');
+      assert.equal(await page.locator(notice).count(), 0);
+      assert.equal(await source.inputValue(), edit);
+      if (kind === 'codebox') assert.equal(await editor.locator('.port').count(), 3);
+      await source.press('ControlOrMeta+Enter');
+      assert.equal(await read(page), edit);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  }
+
+  it('a port rename still carries its cable after undoing removal of the codebox', async () => {
+    const { page, errors } = await openCodebox();
+    const editor = page.getByTestId('codebox-editor');
+    await kit(page, k =>
+      k.commit([
+        { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box1', port: 'in' } },
+      ]),
+    );
+    await editor.locator('.port input').first().fill('audio');
+    await kit(page, k =>
+      k.commit([{ op: 'removeNode', id: 'box1' }], { author: { kind: 'ai-llm', take: 'remove' } }),
+    );
+    assert.ok(await editor.getByRole('alert').isVisible());
+    await editor.locator('header').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('ControlOrMeta+z');
+    await editor.locator('header button.primary').click();
+    assert.equal(
+      await kit(
+        page,
+        k => Object.values<any>(k.doc.value.edges).find(e => e.to.node === 'box1')?.to.port,
+      ),
+      'audio',
+    );
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('a different work with the same canvas id cannot run or receive the draft', async () => {
+    const { page, source, errors } = await openCanvas();
+    const saved = await canvasCode(page);
+    const settings = page.getByTestId('canvas-editor').locator('aside textarea');
+    await settings.fill('{"speed":2}');
+    await kit(page, k => k.replace({ ...k.doc.value, name: 'Copy' }, 'Open'));
+    assert.ok(await page.locator(notice).isVisible());
+    assert.equal(await page.locator('[data-testid=canvas-editor] .preview canvas').count(), 0);
+    assert.equal(await settings.inputValue(), '{"speed":2}');
+    await source.fill('// another edit');
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await canvasCode(page), saved);
+    await source.press('Escape');
+    await page.click(action('discard'));
+    assert.equal(await page.getByTestId('canvas-editor').count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('closes a clean editor without asking when its codebox goes away', async () => {
+    const { page, errors } = await openCodebox();
+    await kit(page, k => k.commit([{ op: 'removeNode', id: 'box1' }]));
+    assert.equal(await page.getByTestId('codebox-editor').count(), 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
+  it('only the original codebox can take the draft when the same id and code are reused', async () => {
+    const { page, source, errors } = await openCodebox();
+    const saved = await docCode(page);
+    const edit = mk('i.in.mul(3)');
+    await source.fill(edit);
+    assert.equal(
+      await kit(
+        page,
+        (k, code) =>
+          k.commit(
+            [
+              { op: 'removeNode', id: 'box1' },
+              {
+                op: 'addNode',
+                node: { id: 'box1', type: 'kit.codebox', pos: { x: 0, y: 600 }, code },
+              },
+            ],
+            { author: { kind: 'ai-llm', take: 'replace' } },
+          ).ok,
+        saved,
+      ),
+      true,
+    );
+    assert.ok(await page.locator(notice).isVisible());
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await docCode(page), saved);
+    await kit(page, k => k.undo());
+    assert.equal(await page.locator(notice).count(), 0);
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await docCode(page), edit);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+});
+
 describe('closing a code editor with code that is not applied', () => {
   it('codebox: Esc, Close and a click outside ask first; nothing to apply closes at once', async () => {
     const { page, errors, source } = await openCodebox();

@@ -10,6 +10,7 @@ import PluginWindow from '../../screen/PluginWindow.vue';
 import { indent } from '../indent.ts';
 import type { PluginSpec } from '../../screen/spec.ts';
 import { useCodeDraft } from '../code-draft.ts';
+import { useCodeTarget } from '../code-target.ts';
 import CodeNotice from '../CodeNotice.vue';
 import { useKeys, useSession } from '../context.ts';
 import { controlWriter } from '../play.ts';
@@ -20,9 +21,10 @@ const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const session = useSession();
 const keyName = useKeys();
-const element = computed(
-  () => session.doc.value.ui.elements[props.id] as CanvasElement | undefined,
-);
+const element = useCodeTarget(props.id, doc => {
+  const element = doc.ui.elements[props.id];
+  return element?.kind === 'canvas' ? element : undefined;
+});
 type Draft = { code: string; props: string };
 const saved = (): Draft => ({
   code: element.value?.code ?? CANVAS_TEMPLATE,
@@ -56,7 +58,7 @@ const settingsKey = (text: string) => {
   }
 };
 const draft = useCodeDraft<Draft>({
-  saved,
+  saved: () => element.value && saved(),
   draft: () => ({ code: code.value, props: propsText.value }),
   load: d => {
     code.value = d.code;
@@ -92,7 +94,7 @@ const spec = computed<PluginSpec | null>(() => {
 });
 /** Apply; over a change to the work only when asked (`over`). */
 function apply(over = false) {
-  if (draft.changed.value && !over) return false;
+  if (!element.value || (draft.changed.value && !over)) return false;
   if (!parsedProps.value) {
     session.toast('warn', 'Settings must be a JSON object, e.g. {"speed": 2}.');
     return false;
@@ -126,6 +128,7 @@ watch(draft.ask, a => {
   if (!a) source.value?.focus();
 });
 const notice = computed(() => {
+  if (!element.value) return draft.missingNotice('canvas');
   const keep = {
     id: 'keep',
     label: 'Keep editing',
@@ -212,13 +215,15 @@ onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=ui-view]
       <header>
         <b>Canvas {{ id }}</b
         ><span class="muted"
-          >JavaScript, drawn on a canvas each frame · {{ keyName('mod+Enter') }} applies · Esc
-          closes</span
-        ><span style="flex: 1" /><button @click="template">Template</button
+          >JavaScript, drawn on a canvas each frame ·
+          <template v-if="element">{{ keyName('mod+Enter') }} applies · </template>Esc closes</span
+        ><span style="flex: 1" /><button :disabled="!element" @click="template">Template</button
         ><button
           class="primary"
-          :disabled="!dirty || draft.changed.value"
-          :title="draft.changed.value ? 'The code changed while you were editing' : undefined"
+          :disabled="!element || !dirty || draft.changed.value"
+          :title="
+            element && draft.changed.value ? 'The code changed while you were editing' : undefined
+          "
           data-testid="canvas-apply"
           @click="apply()"
         >
@@ -246,7 +251,7 @@ onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=ui-view]
               @canvas-status="onStatus"
             />
           </div>
-          <div v-if="status" class="issue error" data-testid="canvas-status">
+          <div v-if="element && status" class="issue error" data-testid="canvas-status">
             {{ status }}
           </div>
           <h4>Settings (f.props)</h4>

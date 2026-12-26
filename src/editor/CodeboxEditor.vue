@@ -8,6 +8,7 @@ import { CODEBOX_TEMPLATE } from '../work/codebox-template.ts';
 import { droppedCables, type PortRenames } from '../work/ops.ts';
 import type { PatchEdge, PortSpec } from '../work/schema.ts';
 import { useCodeDraft } from './code-draft.ts';
+import { useCodeTarget } from './code-target.ts';
 import { useKeys, useSession } from './context.ts';
 import CodeArea from './CodeArea.vue';
 import CodeNotice from './CodeNotice.vue';
@@ -17,7 +18,10 @@ const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const session = useSession();
 const keyName = useKeys();
-const node = computed(() => session.doc.value.nodes[props.id]);
+const node = useCodeTarget(props.id, doc => {
+  const node = doc.nodes[props.id];
+  return node?.type === 'kit.codebox' ? node : undefined;
+});
 type Draft = { code: string; inputs: PortSpec[]; outputs: PortSpec[] };
 const saved = (): Draft =>
   JSON.parse(
@@ -44,7 +48,7 @@ function load(d: Draft) {
 }
 load(saved());
 const draft = useCodeDraft<Draft>({
-  saved,
+  saved: () => node.value && saved(),
   draft: () => ({
     code: code.value,
     inputs: specs(inputs.value),
@@ -82,6 +86,8 @@ const applied: Applied[] = [];
 watch(
   () => node.value?.ports,
   after => {
+    // A missing codebox can return with its cables. Keep the rows tied to their ports.
+    if (!node.value) return;
     // The latest undone first, the earliest redone first.
     const undone: Applied[] = [],
       redone: Applied[] = [];
@@ -128,6 +134,7 @@ const cable = (e: PatchEdge) => `${e.from.node}.${e.from.port} → ${e.to.node}.
 // A problem inside a part names the use on the main patch and the codebox at the end of its path;
 // a part used more than once has the same problem in each use, and it is listed once.
 const issues = computed(() => {
+  if (!node.value) return [];
   const seen = new Set<string>();
   return session.issues.value.filter(i => {
     if ((i.path?.at(-1) ?? i.node) !== props.id) return false;
@@ -147,7 +154,7 @@ const dirty = computed(
 );
 /** Apply; over a change to the work only when asked (`over`). */
 function apply(over = false) {
-  if (draft.changed.value && !over) return false;
+  if (!node.value || (draft.changed.value && !over)) return false;
   const before = session.doc.value;
   const renames: PortRenames = { inputs: renamed(inputs.value), outputs: renamed(outputs.value) };
   const r = session.commit(
@@ -210,6 +217,7 @@ watch(draft.ask, a => {
   if (!a) source.value?.focus();
 });
 const notice = computed(() => {
+  if (!node.value) return draft.missingNotice('codebox');
   const keep = {
     id: 'keep',
     label: 'Keep editing',
@@ -286,12 +294,15 @@ const add = (list: PortRow[], stem: string) => {
       <header>
         <b>Codebox {{ id }}</b
         ><span class="muted"
-          >unworklet core API · {{ keyName('mod+Enter') }} applies · Esc closes</span
-        ><span style="flex: 1" /><button @click="template">Template</button
+          >unworklet core API ·
+          <template v-if="node">{{ keyName('mod+Enter') }} applies · </template>Esc closes</span
+        ><span style="flex: 1" /><button :disabled="!node" @click="template">Template</button
         ><button
           class="primary"
-          :disabled="!dirty || draft.changed.value"
-          :title="draft.changed.value ? 'The code changed while you were editing' : undefined"
+          :disabled="!node || !dirty || draft.changed.value"
+          :title="
+            node && draft.changed.value ? 'The code changed while you were editing' : undefined
+          "
           @click="apply()"
         >
           Apply</button
