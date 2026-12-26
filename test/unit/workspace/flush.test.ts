@@ -173,18 +173,31 @@ describe('project disk synchronization at shutdown', () => {
 });
 
 describe('a disk that keeps writes a moment after sync', () => {
-  it('waits that long before saying the disk was synchronized', async () => {
+  it('waits for the disk before saying it was synchronized, longer than sync itself may take', async () => {
     const h = harness();
-    Object.assign(h.host, { settleMs: 1000 });
+    let keep = () => {};
+    h.host.settle = vi.fn(() => new Promise<void>(resolve => (keep = resolve)));
     await boot(h);
     let settled = false;
     const done = h.pod.flush().then(() => {
       settled = true;
     });
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(h.run).toHaveBeenLastCalledWith('sync', { cwd: '/home/test', timeoutMs: 2500 });
     expect(settled).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
+    keep();
     await done;
     expect(settled).toBe(true);
+  });
+
+  it('reports a disk that never keeps the writes', async () => {
+    const h = harness();
+    h.host.settle = () => new Promise(() => undefined);
+    await boot(h);
+    const failure = expect(h.pod.flush()).rejects.toThrow(
+      'Project storage synchronization failed.',
+    );
+    await vi.advanceTimersByTimeAsync(20_000);
+    await failure;
   });
 });

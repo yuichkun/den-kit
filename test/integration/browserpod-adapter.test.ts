@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
@@ -284,6 +284,93 @@ describe("BrowserPod adapter (against a stand-in with BrowserPod's API)", () => 
   });
 });
 
+describe('a BrowserPod disk that makes its writes after sync', () => {
+  /** The image of a home's disk: the pod's scripts in it, once the worker has written them. */
+  function disk(home: string, keepsUp: () => boolean) {
+    const reads = { busy: 0, behind: 0 };
+    const image = {
+      async getFile() {
+        const run = join(home, '.den-kit', 'run');
+        const files = keepsUp() ? readdirSync(run).map(name => readFileSync(join(run, name))) : [];
+        if (!files.length) reads.behind++;
+        // Blocks of 1024 bytes, after more than one read's worth of other files.
+        const blocks = files.map(bytes => {
+          const block = new Uint8Array(Math.ceil(bytes.length / 1024) * 1024);
+          block.set(bytes);
+          return block;
+        });
+        const file = new File([new Uint8Array(5 * 1024 * 1024), ...blocks], 'image');
+        if (reads.behind !== 2) return file;
+        // The worker writes while the page reads.
+        reads.busy++;
+        return {
+          size: file.size,
+          slice: () => ({
+            arrayBuffer: async () => {
+              throw new DOMException('The file changed.', 'NotReadableError');
+            },
+          }),
+        };
+      },
+    };
+    return { reads, image: async () => image as unknown as FileSystemFileHandle };
+  }
+  async function pod(image: (home: string) => () => Promise<FileSystemFileHandle | null>) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'den-kit-mock-bp-disk-')));
+    const home = join(root, 'home', 'user');
+    mkdirSync(home, { recursive: true });
+    const mock = new MockBrowserPod({ home });
+    const host = new BrowserPodHost(
+      mock as unknown as BrowserPod,
+      undefined,
+      undefined,
+      image(home),
+    );
+    await host.init();
+    return {
+      host,
+      close() {
+        mock.dispose();
+        rmSync(root, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it('settles only once the disk holds a write made after everything else', async () => {
+    let keepsUp = false;
+    let state!: ReturnType<typeof disk>;
+    const { host, close } = await pod(home => (state = disk(home, () => keepsUp)).image);
+    try {
+      // An earlier settle's mark says nothing about this one.
+      keepsUp = true;
+      await host.settle();
+      keepsUp = false;
+      let settled = false;
+      const done = host.settle().then(() => {
+        settled = true;
+      });
+      await vi.waitFor(() => expect(state.reads.behind).toBeGreaterThan(4));
+      expect(state.reads.busy).toBeGreaterThan(0);
+      expect(settled).toBe(false);
+      keepsUp = true;
+      await done;
+    } finally {
+      close();
+    }
+  });
+
+  it('rejects when it cannot read the disk', async () => {
+    const { host, close } = await pod(() => async () => {
+      throw new DOMException('No access.', 'SecurityError');
+    });
+    try {
+      await expect(host.settle()).rejects.toThrow('No access.');
+    } finally {
+      close();
+    }
+  });
+});
+
 describe('the pod session through the BrowserPod adapter', () => {
   let root: string, mock: MockBrowserPod, pod: PodSession;
   const doc = shallowRef(starter('bass', catalog));
@@ -508,7 +595,7 @@ describe('project startup in a work frame', () => {
 
   it('isolates each work and rejects old commands when the frame closes', async () => {
     const { removed } = frames((work, port) => {
-      port.postMessage({ id: 0, result: { home: '/home/' + work, settleMs: 1000 } });
+      port.postMessage({ id: 0, result: { home: '/home/' + work } });
       port.onmessage = ({ data }) => {
         if (data.method === 'readFile') port.postMessage({ id: data.id, result: work });
       };

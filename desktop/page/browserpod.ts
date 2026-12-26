@@ -77,6 +77,44 @@ export interface BrowserPodOptions {
 /** The key BrowserPod keeps a work's disk under. */
 export const diskKey = (work: string) => `den-kit-work-${work}`;
 
+/** The folder of the origin-private file system where BrowserPod keeps disks, or null when there is none. */
+export async function diskDirectory() {
+  if (!globalThis.navigator?.storage?.getDirectory) return null;
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle('cheerpos').catch(error => {
+    if (error?.name === 'NotFoundError') return null;
+    throw error;
+  });
+}
+
+/** The file that holds the home of a work's pod as its disk keeps it, or null when BrowserPod keeps it elsewhere. */
+export async function homeImage(work: string): Promise<FileSystemFileHandle | null> {
+  const dir = await diskDirectory();
+  return (
+    dir?.getFileHandle(`${diskKey(work)}-user`).catch(error => {
+      if (error?.name === 'NotFoundError') return null;
+      throw error;
+    }) ?? null
+  );
+}
+
+/** Files start at a block of the disk, whose size is a multiple of this. */
+const BLOCK = 1024;
+const READ = 4 * 1024 * 1024;
+/** Whether a file on the disk in `image` starts with `text`. */
+async function holdsFile(image: File, text: string): Promise<boolean> {
+  const start = new TextEncoder().encode(text);
+  for (let at = 0; at < image.size; at += READ) {
+    const part = new Uint8Array(await image.slice(at, at + READ).arrayBuffer());
+    for (let block = 0; block < part.length; block += BLOCK)
+      if (start.every((byte, i) => part[block + i] === byte)) return true;
+  }
+  return false;
+}
+/** How long to look for a write on the disk, and how often. */
+const SETTLE_LIMIT_MS = 20_000;
+const SETTLE_POLL_MS = 50;
+
 /** Quiet, colourless tools (their output goes to den-kit's log and to the AI). */
 const QUIET = {
   CI: '1',
@@ -323,11 +361,16 @@ export async function bootBrowserPod(options: BrowserPodOptions): Promise<PodHos
       'Check your connection and try again.',
     );
   }
-  const host = new BrowserPodHost(pod, options.log, open => {
-    // An install may leave a pending registry fetch. Revoke it before resuming project code.
-    installing?.abort();
-    installing = open ? new AbortController() : undefined;
-  });
+  const host = new BrowserPodHost(
+    pod,
+    options.log,
+    open => {
+      // An install may leave a pending registry fetch. Revoke it before resuming project code.
+      installing?.abort();
+      installing = open ? new AbortController() : undefined;
+    },
+    () => homeImage(options.work),
+  );
   options.log?.('Preparing the terminal…');
   await host.init();
   return host;
@@ -355,22 +398,24 @@ function claimPod(work: string): Promise<boolean> {
 export class BrowserPodHost implements PodHost {
   readonly kind = 'browserpod' as const;
   home = '/home/user';
-  /**
-   * BrowserPod persists its disk a moment after a write and has no call to
-   * wait for that: a write made just before quitting was lost, one 0.5 s before kept.
-   */
-  readonly settleMs = 1000;
   private base: Record<string, string> = {};
   private scripts = 0;
   private readonly pod: Pod;
   private readonly log?: (line: string) => void;
   private readonly gate: (open: boolean) => void;
+  private readonly image: () => Promise<FileSystemFileHandle | null>;
   private readonly idle: Array<{ terminal: Terminal; output: (bytes: Uint8Array) => void }> = [];
 
-  constructor(pod: Pod, log?: (line: string) => void, gate: (open: boolean) => void = () => {}) {
+  constructor(
+    pod: Pod,
+    log?: (line: string) => void,
+    gate: (open: boolean) => void = () => {},
+    image: () => Promise<FileSystemFileHandle | null> = async () => null,
+  ) {
     this.pod = pod;
     this.log = log;
     this.gate = gate;
+    this.image = image;
   }
 
   private async terminal(output: (bytes: Uint8Array) => void) {
@@ -397,6 +442,35 @@ export class BrowserPodHost implements PodHost {
 
   network(open: boolean) {
     this.gate(open);
+  }
+
+  /**
+   * In BrowserPod, `sync` hands the disk's writes to a worker and returns before the worker has
+   * made them, and closing the page drops those still waiting: on a slow disk, seconds of them. The
+   * worker makes them in order, so write one more file and wait until the disk holds it. The file is
+   * the script this runs, which starts with a mark of its own.
+   */
+  async settle(): Promise<void> {
+    const image = await this.image();
+    // No file to look in: allow the time BrowserPod takes on a disk that keeps up.
+    if (!image) return new Promise(resolve => setTimeout(resolve, 1000));
+    const mark = `: den-kit-settled-${crypto.randomUUID()}`;
+    const started = performance.now();
+    const { exitCode } = await this.run(`${mark}\nsync`, { cwd: this.home, timeoutMs: 5000 });
+    if (exitCode !== 0) throw new Error('The project disk could not be synchronized.');
+    while (performance.now() - started < SETTLE_LIMIT_MS) {
+      const held = await image
+        .getFile()
+        .then(file => holdsFile(file, mark))
+        .catch(error => {
+          // The worker wrote to the file while it was read.
+          if (error?.name === 'NotReadableError') return false;
+          throw error;
+        });
+      if (held) return;
+      await new Promise(resolve => setTimeout(resolve, SETTLE_POLL_MS));
+    }
+    throw new Error('The project disk did not keep up.');
   }
 
   /** Stop every process in the pod but den-kit's own (STOP_ALL); throws when some keep running. */

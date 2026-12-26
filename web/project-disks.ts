@@ -1,6 +1,6 @@
 // BrowserPod can keep a disk in the origin-private file system or IndexedDB.
 // Record only names observed after boot, then recheck ownership before removal.
-import { diskKey } from '../desktop/page/browserpod.ts';
+import { diskDirectory, diskKey } from '../desktop/page/browserpod.ts';
 
 const records = 'den-kit:project-disk:';
 const safeId = (work: string) => /^[A-Za-z0-9_-]{1,80}$/.test(work);
@@ -31,15 +31,6 @@ function fileFor(work: string, name: unknown): name is string {
     name.startsWith(prefix) &&
     /^(?:user|node\d+_\d+\.\d+\.\d+)(?:-meta)?$/.test(name.slice(prefix.length))
   );
-}
-
-async function diskDirectory() {
-  if (!globalThis.navigator?.storage?.getDirectory) return null;
-  const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle('cheerpos').catch(error => {
-    if (error?.name === 'NotFoundError') return null;
-    throw error;
-  });
 }
 
 export async function rememberDisk(work: string) {

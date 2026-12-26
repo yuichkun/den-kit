@@ -49,6 +49,9 @@ window.addEventListener('message', async function connect(event: MessageEvent) {
           case 'readFile':
             result = await host.readFile(args[0]);
             break;
+          case 'settle':
+            await host.settle?.();
+            break;
           case 'network':
             await host.network(args[0]);
             break;
@@ -60,7 +63,7 @@ window.addEventListener('message', async function connect(event: MessageEvent) {
         port.postMessage({ id, error: String(error) });
       }
     };
-    port.postMessage({ id: 0, result: { home: host.home, settleMs: host.settleMs } });
+    port.postMessage({ id: 0, result: { home: host.home } });
   } catch (error) {
     port.postMessage({
       id: 0,
