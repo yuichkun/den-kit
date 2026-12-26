@@ -107,7 +107,8 @@ interface Live {
   /** Replacements sent together restart together after the last acknowledgement. */
   batch: number;
   replacing: boolean;
-  reading: number;
+  /** Pairs waiting for each decoding. All references to a sound share one read slot. */
+  reading: Map<string, number>;
   inFlight: number;
   renderDeadline: number;
   waiting: Array<() => void>;
@@ -576,7 +577,7 @@ export class AudioEngine {
       pending: new Map(),
       batch: 0,
       replacing: false,
-      reading: 0,
+      reading: new Map(),
       inFlight: 0,
       renderDeadline: 0,
       waiting: [],
@@ -893,25 +894,34 @@ export class AudioEngine {
           }
           return;
         }
-        const cancelled = new Promise<null>(resolve => live.pending.set(load, () => resolve(null)));
-        while (current() && live.reading >= SOUND_READS_AT_ONCE)
-          await new Promise<void>(resolve => live.waiting.push(resolve));
-        if (!current()) return;
-        live.reading++;
-        let audio;
-        try {
-          audio = load.key
-            ? await Promise.race([
-                decodedAsset(load.key, load.read, live.ctx.sampleRate),
-                cancelled,
-              ])
-            : null;
-        } finally {
-          live.reading--;
-          this.wakeTransfers(live);
+        const { key } = load;
+        let audio = null;
+        if (key) {
+          const cancelled = new Promise<null>(resolve =>
+            live.pending.set(load, () => resolve(null)),
+          );
+          const { reading } = live;
+          // Join the same decoding even at the limit so a single edit cannot split its Samplers.
+          while (current() && !reading.has(key) && reading.size >= SOUND_READS_AT_ONCE)
+            await new Promise<void>(resolve => live.waiting.push(resolve));
+          if (!current()) return;
+          reading.set(key, (reading.get(key) ?? 0) + 1);
+          try {
+            audio = await Promise.race([
+              decodedAsset(key, load.read, live.ctx.sampleRate),
+              cancelled,
+            ]);
+          } finally {
+            const remaining = reading.get(key)! - 1;
+            if (remaining) reading.set(key, remaining);
+            else {
+              reading.delete(key);
+              this.wakeTransfers(live);
+            }
+          }
+          if (!current()) return;
+          load.report?.(!!audio);
         }
-        if (!current()) return;
-        if (load.key) load.report?.(!!audio);
         // Assign the batch when the data is ready. A slow unrelated read can finish in a later batch.
         live.pending.set(load, null);
         const batch = this.current === live ? live.batch + 1 : 0;

@@ -430,6 +430,78 @@ describe('the assets the running sound gets', () => {
     await engine.dispose();
   });
 
+  /** One edit of A, B, C and D, with A at opposite ends of the slot list. */
+  async function replaceFourSounds(prefix: string) {
+    const engine = await running({});
+    const { assets, sent, batches, ack } = sounds(5, 1);
+    const ready = vi.fn();
+    assetEvents.kitAssetsReady = { emit: ready };
+    const loading = engine.load(artifact('a'), { ...info(), assets });
+    await vi.waitFor(() => expect(sent).toHaveLength(8));
+    ack(8);
+    await vi.waitFor(() => expect(sent).toHaveLength(10));
+    ack(2);
+    await loading;
+    sent.length = batches.length = 0;
+
+    let finishA!: (data: Uint8Array) => void, finishOthers!: (data: Uint8Array) => void;
+    const a = new Promise<Uint8Array>(resolve => (finishA = resolve));
+    const others = new Promise<Uint8Array>(resolve => (finishOthers = resolve));
+    const readA = vi.fn(() => a);
+    const readOther = vi.fn(() => others);
+    engine.setAssets(
+      assets.map((slot, i) => {
+        const sound = 'ABCDA'[Math.floor(i / 2)]!;
+        return { ...slot, key: prefix + sound, read: sound === 'A' ? readA : readOther };
+      }),
+    );
+    await vi.waitFor(() => expect(readOther).toHaveBeenCalledTimes(2));
+    expect(readA).toHaveBeenCalledOnce();
+    return { engine, assets, sent, batches, ack, ready, finishA, finishOthers, readOther };
+  }
+
+  it('starts both copies of A together while three other files in the edit are still loading', async () => {
+    const { engine, sent, batches, ack, ready, finishA, finishOthers, readOther } =
+      await replaceFourSounds('together-');
+    finishA(Uint8Array.of(1));
+    await vi.waitFor(() => expect(readOther).toHaveBeenCalledTimes(3));
+    expect(sent.map(([event]) => event)).toEqual(['slot0', 'slot1', 'slot8', 'slot9']);
+    expect(batches).toEqual([1, 1, 1, 1]);
+    ack(2);
+    expect(ready).not.toHaveBeenCalled();
+    ack(2);
+    expect(ready).toHaveBeenCalledExactlyOnceWith({ batch: 1 });
+    finishOthers(Uint8Array.of(2));
+    await engine.settled();
+    expect(batches.slice(4)).toEqual([2, 2, 2, 2, 2, 2]);
+    ack(6);
+    expect(ready).toHaveBeenLastCalledWith({ batch: 2 });
+    await engine.dispose();
+  });
+
+  it('frees a shared read only when its last owner cancels', async () => {
+    const { engine, assets, sent, ack, finishA, finishOthers, readOther } =
+      await replaceFourSounds('cancel-');
+    const clear = (index: number) =>
+      engine.setAssets(assets.slice(index, index + 2).map(slot => ({ ...slot, key: '' })));
+    clear(0);
+    // Let the cancelled pair leave the read before checking that A still owns its place.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(sent).toHaveLength(2);
+    expect(readOther).toHaveBeenCalledTimes(2);
+    clear(8);
+    await vi.waitFor(() => expect(readOther).toHaveBeenCalledTimes(3));
+    expect(sent.map(([event]) => event)).toEqual(['slot0', 'slot1', 'slot8', 'slot9']);
+    ack(4);
+    finishOthers(Uint8Array.of(2));
+    await engine.settled();
+    ack(6);
+    finishA(Uint8Array.of(1));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(sent).toHaveLength(10);
+    await engine.dispose();
+  });
+
   it('does not hold a completed replacement for an unrelated read', async () => {
     const engine = await running({});
     const { assets, sent, batches, ack } = sounds(2, 1);
