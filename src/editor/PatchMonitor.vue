@@ -14,11 +14,7 @@ let frame = 0;
 function follow() {
   // The audio engine swaps its analysers after compilation, outside Vue.
   const index = channel.value;
-  if (display.value)
-    display.value.analyser =
-      index !== undefined && session.engine.currentHash === session.generated.value.hash
-        ? (session.engine.probeAnalysers[index] ?? null)
-        : null;
+  if (display.value) display.value.analyser = index === undefined ? null : session.analyser(index);
   frame = requestAnimationFrame(follow);
 }
 onMounted(follow);

@@ -105,10 +105,11 @@ describe('plugin window from a patch', () => {
       label: 'Cutoff',
       config: { min: 40, max: 8000, scale: 'log', unit: '', default: 40 },
       values: { value: 300 },
-      probe: -1,
+      probe: null,
     });
     expect(spec.widgets[1]!.values).toEqual({ x: 0.5, y: 0.5 }); // defaults filled in
     expect(spec.widgets[2]!.probe).toBe(0);
+    expect(pluginSpec(doc, catalog, { probes: [] }).controls.scope1!.probe).toBeNull();
   });
 });
 

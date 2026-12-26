@@ -198,8 +198,6 @@ const onChange = controlWriter(session);
 function onStatus(_element: string, error: string | null, line?: number) {
   status.value = error ? `${error}${line ? ` (line ${line})` : ''}` : null;
 }
-const analyser = (probe: number) =>
-  probe >= 0 ? (session.engine.probeAnalysers[probe] ?? null) : session.engine.outAnalyser;
 // Opened from the keyboard (Enter on the canvas): the code takes the keys at once, and gives them back to the UI view on close.
 const source = ref<InstanceType<typeof CodeArea> | null>(null);
 onMounted(() => void nextTick(() => source.value?.focus()));
@@ -240,7 +238,7 @@ onBeforeUnmount(() => document.querySelector<HTMLElement>('[data-testid=ui-view]
             <PluginWindow
               v-if="spec"
               :spec="spec"
-              :analyser="analyser"
+              :analyser="session.analyser"
               :asset-urls="session.assetUrls.value"
               @change="onChange"
               @canvas-status="onStatus"

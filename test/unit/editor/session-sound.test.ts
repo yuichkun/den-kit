@@ -53,6 +53,16 @@ function engine(failures: number) {
 }
 
 describe('a sound that could not start', () => {
+  it('never reads a channel from another patch while its output still plays', () => {
+    const sound = { ...engine(0), currentHash: 'other', probeAnalysers: [{}], outAnalyser: {} };
+    const session = new KitSession({ storage: null, engine: sound as unknown as AudioEngine });
+    expect(session.analyser(0)).toBeNull();
+    expect(session.analyser('output')).toBe(sound.outAnalyser);
+    sound.currentHash = session.generated.value.hash;
+    expect(session.analyser(0)).toBe(sound.probeAnalysers[0]);
+    expect(session.analyser(1)).toBeNull();
+  });
+
   it('shows as an error until that version starts, also when its compiled sound is loaded again', async () => {
     const sound = engine(1);
     const session = new KitSession({

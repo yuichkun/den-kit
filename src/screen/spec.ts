@@ -47,8 +47,8 @@ export interface WidgetSpec {
   config: Record<string, string | number | boolean>;
   /** `value` (or `x` / `y` for the XY pad). */
   values: Record<string, number | boolean>;
-  /** Probe channel for scopes and meters (-1: the patch's output). */
-  probe: number;
+  /** The scope or meter's channel, or null when this widget has no signal to draw. */
+  probe: number | null;
   /** The skin in effect (its own, the look's default for its kind, or the built-in default). */
   skin: Skin;
   style?: WidgetStyle;

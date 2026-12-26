@@ -80,7 +80,7 @@ export function widgetSpec(
     label: n.label ?? n.id,
     config,
     values,
-    probe: generated.probes.find(p => p.node === n.id)?.channel ?? -1,
+    probe: generated.probes.find(p => p.node === n.id)?.channel ?? null,
     skin: n.style?.skin ?? doc?.ui.look.skins[control] ?? { name: DEFAULT_SKIN[control] },
   };
   if (n.panel) spec.rect = { ...n.panel };
