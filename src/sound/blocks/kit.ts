@@ -3,7 +3,7 @@
 // expressions directly; den helpers (modulatePitch/modulateCutoff) are reused so
 // starter patches match den's own engines.
 import { clampPortValue, type NodeDef, type PortDef } from '../../work/catalog.ts';
-import { MAX_COUNT, type PatchNode } from '../../work/schema.ts';
+import { MAX_COUNT, type ConfigValue, type PatchNode } from '../../work/schema.ts';
 import { position, random01 } from '../../work/stacks.ts';
 
 const sig = (
@@ -22,6 +22,15 @@ const audio = (id: string, label?: string, extra: Partial<PortDef> = {}): PortDe
 });
 const out = (id = 'out', label?: string): PortDef => ({ id, type: 'signal', label });
 const BIG = 1e6;
+
+const MIXER_CHANNELS = { default: 4, min: 2, max: 8 };
+function mixerChannels(value: ConfigValue | undefined) {
+  const count = Number(value);
+  const { min, max } = MIXER_CHANNELS;
+  return Number.isFinite(count)
+    ? Math.max(min, Math.min(max, Math.floor(count)))
+    : MIXER_CHANNELS.default;
+}
 
 const LFO = { module: '@denaudio/den/lfo', names: ['modulatePitch', 'modulateCutoff'] } as const;
 
@@ -141,9 +150,11 @@ export const kitPrimitives: NodeDef[] = [
     category: 'math',
     summary: 'Sums up to 8 audio inputs, each with a level.',
     keywords: ['mixer', 'sum', 'combine', 'blend'],
-    config: [{ id: 'channels', kind: 'number', default: 4, min: 2, max: 8, integer: true }],
+    config: [
+      { id: 'channels', kind: 'number', ...MIXER_CHANNELS, integer: true, repair: mixerChannels },
+    ],
     inputs: (node: PatchNode) => {
-      const n = Number(node.config.channels ?? 4),
+      const n = mixerChannels(node.config.channels),
         ports: PortDef[] = [];
       for (let k = 1; k <= n; k++) ports.push(audio(`in${k}`));
       for (let k = 1; k <= n; k++)
@@ -152,7 +163,7 @@ export const kitPrimitives: NodeDef[] = [
     },
     outputs: [out()],
     prim: (i, node) => {
-      const n = Number(node.config.channels ?? 4),
+      const n = mixerChannels(node.config.channels),
         terms: string[] = [];
       for (let k = 1; k <= n; k++) terms.push(`${i[`in${k}`]}.mul(${i[`level${k}`]})`);
       return { out: terms.reduce((sum, term) => `${sum}.add(${term})`) };
