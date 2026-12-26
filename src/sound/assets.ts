@@ -4,7 +4,7 @@
 // samples (bytes in a buffer). A resident holds as many frames as its slot's
 // sound needs (assetCapacity); pointing at another asset sends new samples, and
 // recompiles only when the new sound is longer than the resident holds.
-import { withDeadline } from '../work/deadline.ts';
+import { withDeadline, type DeadlineTask } from '../work/deadline.ts';
 import type { NodeId } from '../work/schema.ts';
 
 /** The sample rate the sound runs at (den-kit's AudioContext): audio assets are decoded at it. */
@@ -40,7 +40,7 @@ export interface AssetLoad {
   kind: AssetSlot['kind'];
   /** Changes when the contents do (the content's hash, or the URL of a file den-kit ships); '' for nothing. */
   key: string;
-  read: () => Promise<Uint8Array | null>;
+  read: DeadlineTask<Uint8Array | null>;
   /** Whether the contents were usable, including decoding a sound after its bytes arrived. */
   report?: (usable: boolean) => void;
   /** left and right: the frames the slot's resident holds; more are not sent. */
@@ -89,7 +89,7 @@ const DECODED_SAMPLES = 24 * 1024 * 1024;
  */
 export function decodedAsset(
   key: string,
-  read: () => Promise<Uint8Array | null>,
+  read: AssetLoad['read'],
   sampleRate: number,
   use: 'live' | 'build' = 'live',
 ): Promise<Decoded | null | undefined> {
@@ -99,7 +99,7 @@ export function decodedAsset(
 
 function sharedDecoding(
   key: string,
-  read: () => Promise<Uint8Array | null>,
+  read: AssetLoad['read'],
   sampleRate: number,
 ): Promise<Decoded | null | undefined> {
   const id = `${sampleRate} ${key}`;
@@ -113,8 +113,8 @@ function sharedDecoding(
     decoding: Promise.resolve<Decoded | null | undefined>(undefined),
     samples: 0,
   };
-  entry.decoding = withDeadline(90_000, async signal => {
-    const bytes = await read();
+  entry.decoding = withDeadline(90_000, async (signal, restart) => {
+    const bytes = await read(signal, restart);
     signal.throwIfAborted();
     return bytes ? decodeAudio(bytes, sampleRate) : undefined;
   })
