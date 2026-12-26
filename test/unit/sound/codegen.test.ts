@@ -175,6 +175,40 @@ describe('codegen', () => {
 });
 
 describe('codebox inlining', () => {
+  it('keeps multiline imports, aliases and errors on their source lines', () => {
+    const code = [
+      'import type {',
+      "  Node } from '@unworklet/core';",
+      'import  {',
+      '  f32 as scalar,',
+      "}  from  '@unworklet/core';",
+      '',
+      "import { other } from 'unknown';",
+      'export default scalar(1);',
+    ];
+    const result = inlineCodebox('box1', code.join('\n'));
+    expect(result.lines[0]).toBe('const { f32: scalar } = boxCore;');
+    expect(result.lines[7]).toBe('const __default = scalar(1);');
+    expect(result.issues).toMatchObject([{ code: 'codebox-import', line: 7 }]);
+  });
+  it('leaves unfinished imports for the compiler without retrying each space', () => {
+    const code = 'import'.padEnd(1800) + 'x';
+    const started = performance.now();
+    const result = inlineCodebox('box1', code);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(result.lines[0]).toBe(code);
+    expect(result.issues).toMatchObject([{ code: 'codebox-export' }]);
+  });
+  it('scans long comments and blank lines without changing the rest of the source', () => {
+    const comment = '//'.padEnd(32_000) + 'end';
+    const code = comment + '\n'.repeat(31_000) + 'export default 1;\n';
+    const started = performance.now();
+    const result = inlineCodebox('box1', code);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(result.issues).toEqual([]);
+    expect(result.lines[0]).toBe(comment);
+    expect(result.lines[31_000]).toBe('const __default = 1;');
+  });
   it('rewrites core imports and the default export, keeping line numbers', () => {
     const code =
       "import { defineSubgraph, f32, type Node } from '@unworklet/core';\nimport type { State } from '@unworklet/core';\nexport default defineSubgraph(() => ({\n  tick(i: { in: Node<'f32'> }) { return { out: i.in.mul(f32(2)) }; },\n}));\n";
