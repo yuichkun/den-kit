@@ -171,25 +171,30 @@ export function bytesPayload(contents: Uint8Array | null) {
  * The chunks that load a channel of decoded audio into a resident of `capacity` frames, in order: the first, at 0,
  * starts the sound anew, and no audio is one empty chunk at 0, which unloads.
  */
-export function audioChunks(
-  audio: Decoded | null,
-  kind: 'left' | 'right',
-  capacity: number,
-): Array<{ data: Float32Array; offset: number }> {
+export function audioChunks(audio: Decoded | null, kind: 'left' | 'right', capacity: number) {
   return [...streamAudio(audio, kind, capacity)];
 }
 
-/** Live playback interleaves many sounds. Copy only the chunk about to go into the ring. */
-export function* streamAudio(audio: Decoded | null, kind: 'left' | 'right', capacity: number) {
+/**
+ * Copy only the next chunk. Zero is an initial load. For a live edit only the last
+ * chunk in this resident's range can release a held gate, even if another edit takes over.
+ */
+export function* streamAudio(
+  audio: Decoded | null,
+  kind: 'left' | 'right',
+  capacity: number,
+  batch = 0,
+) {
   const end = Math.min(audio?.length ?? 0, capacity, MAX_ASSET_FRAMES);
   if (!audio || !end) {
-    yield { data: new Float32Array(), offset: 0 };
+    yield { data: new Float32Array(), offset: 0, batch };
     return;
   }
   for (let offset = 0; offset < end; offset += ASSET_CHUNK_FRAMES)
     yield {
       data: slotSamples(audio, kind, Math.min(end, offset + ASSET_CHUNK_FRAMES), offset),
       offset,
+      batch: batch && offset + ASSET_CHUNK_FRAMES < end ? -1 : batch,
     };
 }
 

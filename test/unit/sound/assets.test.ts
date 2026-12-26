@@ -11,6 +11,7 @@ import {
   audioChunks,
   decodedAsset,
   slotSamples,
+  streamAudio,
   updatedAssets,
   type AssetLoad,
 } from '../../../src/sound/assets.ts';
@@ -431,6 +432,15 @@ describe('the samples a slot gets', () => {
     expect(audioChunks(null, 'left', MIN_ASSET_FRAMES).map(c => [c.offset, c.data.length])).toEqual(
       [[0, 0]],
     );
+  });
+  it('marks only the last replacement chunk, including a clipped sound or a cleared slot', () => {
+    const sound = decoded(Array.from({ length: ASSET_CHUNK_FRAMES * 2 + 5 }, () => 0.01));
+    const batches = (capacity: number) =>
+      [...streamAudio(sound, 'left', capacity, 7)].map(c => c.batch);
+    expect(batches(MIN_ASSET_FRAMES)).toEqual([-1, -1, 7]);
+    expect(batches(2 * ASSET_CHUNK_FRAMES)).toEqual([-1, 7]);
+    expect([...streamAudio(null, 'left', MIN_ASSET_FRAMES, 7)].map(c => c.batch)).toEqual([7]);
+    expect(audioChunks(sound, 'left', MIN_ASSET_FRAMES).every(c => c.batch === 0)).toBe(true);
   });
 });
 

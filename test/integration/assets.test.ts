@@ -363,6 +363,83 @@ describe('a sampler plays an audio asset', () => {
     }
   });
 
+  it('restarts only the Samplers replacing a shared sound, from the end of the complete file', async () => {
+    const doc = await work([
+      { op: 'addNode', node: { id: 'out1', type: 'kit.out' } },
+      { op: 'addNode', node: { id: 'sum1', type: 'kit.add' } },
+      ...['a', 'b'].flatMap((side): Intent[] => [
+        {
+          op: 'addNode',
+          node: {
+            id: 'reverse' + side,
+            type: 'den.samplePlayer',
+            config: { sound: 'assets/tone.wav', loop: false },
+            values: { gate: true, rate: -1 },
+          },
+        },
+        wire('reverse' + side + '.out', 'sum1.' + side),
+      ]),
+      {
+        op: 'addNode',
+        node: {
+          id: 'reference',
+          type: 'den.samplePlayer',
+          config: { sound: 'assets/other.wav', loop: true },
+          values: { gate: true },
+        },
+      },
+      wire('sum1.out', 'out1.left'),
+      wire('reference.out', 'out1.right'),
+    ]);
+    const g = generate(doc, catalog);
+    const { processor } = evaluate(g.source, registry);
+    const loop = ramp(9600, 0.01, 0.02);
+    const sound = new Float32Array(48000);
+    sound.set(ramp(48000 - 32768, 0.01, 0.025), 32768);
+    const chunks = audioChunks(
+      { numberOfChannels: 1, length: sound.length, getChannelData: () => sound },
+      'left',
+      MIN_ASSET_FRAMES,
+    );
+    const reverse = g.assets.filter(slot => slot.node !== 'reference');
+    expect(reverse).toHaveLength(4);
+    const start = 20;
+    const result = await renderOffline(processor, {
+      sampleRate: 48000,
+      duration: 1.1,
+      params: params(g.values),
+      messages: [
+        ...g.assets.map(({ event, node }) => ({
+          name: event,
+          payload: { data: node === 'reference' ? loop : new Float32Array(1), offset: 0, batch: 0 },
+          atQuantum: 0,
+        })),
+        // A superseded read has already sent part of its file.
+        ...reverse.map(({ event }) => ({
+          name: event,
+          payload: { ...chunks[0]!, batch: -1 },
+          atQuantum: 2,
+        })),
+        ...chunks.flatMap((chunk, k) =>
+          reverse.map(({ event }, i) => ({
+            name: event,
+            payload: { ...chunk, batch: k === chunks.length - 1 ? 2 : -1 },
+            atQuantum: 4 + 4 * k + i,
+          })),
+        ),
+        { name: 'kitAssetsReady', payload: { batch: 1 }, atQuantum: 10 },
+        { name: 'kitAssetsReady', payload: { batch: 1 }, atQuantum: 17 },
+        { name: 'kitAssetsReady', payload: { batch: 2 }, atQuantum: start },
+      ],
+    });
+    const [left, right] = result.outputs.main!;
+    expect(left!.subarray(0, start * 128).every(v => v === 0)).toBe(true);
+    expect(sound.every((v, i) => left![start * 128 + sound.length - i - 1] === v * 2)).toBe(true);
+    const first = right!.findIndex(v => v !== 0);
+    expect(first).toBeLessThan(4);
+    expect(right!.subarray(first).every((v, i) => v === loop[i % loop.length])).toBe(true);
+  });
+
   it('a sound that arrives while its gate is on plays from its start', async () => {
     const doc = await work([
       {

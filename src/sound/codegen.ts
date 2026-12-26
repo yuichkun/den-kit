@@ -80,10 +80,11 @@ export interface Generated {
 const RESERVED = new Set(
   (
     'break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await async of ' +
-    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger voiceFade voiceNote voiceGate voiceTake fadeOut fadeIn fadeDecay fadeAudible completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo kitWaiting kitStart kitAssetChunks kitAssetAck residentSample CAPACITY_16 kitStepSequencer musicalClock defineSubgraph forIndex boxCore boxResets resettable'
+    'i n v p at core reset clear gate trigger sum blocks parts policy output input probes sig gat hist trace midi panic rendered live tuning voiceControls deferredRetrigger voiceFade voiceNote voiceGate voiceTake fadeOut fadeIn fadeDecay fadeAudible completed cleared health healthBad sampleRate select f32 f64 i32 bool state param event forSample instantiate defineProcessor audioInput audioOutput modulatePitch modulateCutoff assets kitAudio kitBytes kitStereo kitWaiting kitStart kitReady kitAssetChunks kitAssetAck residentSample CAPACITY_16 kitStepSequencer musicalClock defineSubgraph forIndex boxCore boxResets resettable'
   ).split(' '),
 );
-const jsName = (id: string) => (RESERVED.has(id) ? `${id}$` : id);
+const jsName = (id: string) =>
+  RESERVED.has(id) || /^kitAsset\d+_fresh(?:_batch)?$/.test(id) ? `${id}$` : id;
 const lit = (value: unknown) =>
   typeof value === 'string'
     ? `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
@@ -436,12 +437,12 @@ export function generate(
     need('@unworklet/core', 'CAPACITY_16', 'i32');
     assetLines.push(
       `const ${event} = instantiate(residentSample, { capacity: ${capacity}, sourceSampleRate: sampleRate, chunkCapacity: ${ASSET_CHUNK_FRAMES} }, { name: '${event}' });`,
-      // A chunk at offset 0 starts a sound anew.
-      `event<{ data: Float32Array; offset: number }>({ from: 'main', name: '${event}', capacity: CAPACITY_16, payloadCapacity: ${ASSET_CHUNK_FRAMES * 4} }).onReceive(({ data, offset }) => { ${event}.write(data, i32(offset)); kitAssetChunks.write(kitAssetChunks.read().add(1));${fresh ? ` ${fresh}.write(${fresh}.read().or(offset.lte(0)));` : ''} });`,
+      // A replacement holds only this slot's Sampler. The initial load has its own common start.
+      `event<{ data: Float32Array; offset: number; batch: number }>({ from: 'main', name: '${event}', capacity: CAPACITY_16, payloadCapacity: ${ASSET_CHUNK_FRAMES * 4} }).onReceive(({ data, offset, batch }) => { ${event}.write(data, i32(offset)); kitAssetChunks.write(kitAssetChunks.read().add(1));${fresh ? ` ${fresh}.write(${fresh}.read().or(offset.lte(0))); ${fresh}_batch.write(batch);` : ''} });`,
     );
   };
-  // A den block's sound that arrives while its gate is on plays from its start: den does not restart a held gate on a new
-  // sound, so the block is reset for the sample its sound arrives in (when the work opens, the gate is on before the sound arrives).
+  // A held gate retriggers when reset ends. Hold both channels of the same slot in reset until the
+  // whole edit arrives. A late release from an earlier edit cannot start a newer, partial sound.
   const freshFlags = new Map<NodeId, string>();
   for (const id of [...pre, ...post, ...voiceOrder]) {
     const den = def(id).den;
@@ -450,11 +451,13 @@ export function generate(
       const fresh = `${left}_fresh`;
       const value = node(id).config[key];
       const capacity = capacityOf(left, typeof value === 'string' ? value : '');
-      assetLines.push(`const ${fresh} = state.bool(false).named('${fresh}');`);
-      freshFlags.set(
-        id,
-        freshFlags.has(id) ? `${freshFlags.get(id)}.or(${fresh}.read())` : `${fresh}.read()`,
+      assetLines.push(
+        `const ${fresh} = state.bool(false).named('${fresh}');`,
+        `const ${fresh}_batch = state.f32(0).named('${fresh}_batch');`,
       );
+      // Negative marks a partial transfer. No acknowledgement can make it playable.
+      const hold = `${fresh}.read().or(${fresh}_batch.read().lt(0)).or(${fresh}_batch.read().gt(kitReady.read()))`;
+      freshFlags.set(id, freshFlags.has(id) ? `${freshFlags.get(id)}.or(${hold})` : hold);
       assets.push({ event: left, kind: 'left', node: id, config: key, capacity });
       resident(left, capacity, fresh);
       const right = `kitAsset${assets.length}`;
@@ -466,6 +469,8 @@ export function generate(
   // A den block with assets plays one channel: one instance for each channel of its sounds.
   if (residents.size)
     assetLines.push(
+      "const kitReady = state.f32(0).named('kit_readyAssets');",
+      "event<{ batch: number }>({ from: 'main', name: 'kitAssetsReady' }).onReceive(({ batch }) => { kitReady.write(kitReady.read().max(batch)); });",
       // The live engine starts all held Samplers on the same sample, without resetting the rest of the patch.
       "const kitWaiting = state.bool(false).named('kit_waitForSamplers');",
       "const kitStart = state.bool(false).named('kit_startSamplers');",

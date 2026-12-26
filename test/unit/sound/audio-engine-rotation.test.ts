@@ -311,11 +311,17 @@ describe('the assets the running sound gets', () => {
       },
     );
     const sent: Array<[string, number]> = [];
+    const batches: number[] = [];
     let heard!: (data: { chunks: number }) => void;
     assetEvents = { kitAssetAck: { on: (callback: typeof heard) => (heard = callback) } };
     const assets = Array.from({ length: count * 2 }, (_, i): AssetLoad => {
       const event = 'slot' + i;
-      assetEvents[event] = { emit: ({ offset }: { offset: number }) => sent.push([event, offset]) };
+      assetEvents[event] = {
+        emit: ({ offset, batch }: { offset: number; batch: number }) => {
+          sent.push([event, offset]);
+          batches.push(batch);
+        },
+      };
       const node = 'sampler' + Math.floor(i / 2);
       return {
         node,
@@ -326,7 +332,7 @@ describe('the assets the running sound gets', () => {
         read: async () => Uint8Array.of(1),
       };
     });
-    return { assets, sent, ack: (chunks: number) => heard({ chunks }) };
+    return { assets, sent, batches, ack: (chunks: number) => heard({ chunks }) };
   }
 
   it("a sound's two channels go chunk for chunk, no more on their way than the processor's rings hold", async () => {
@@ -385,6 +391,68 @@ describe('the assets the running sound gets', () => {
       const [name, offset] = sent[i]!;
       expect(sent[i + 1]).toEqual(['slot' + (Number(name.slice(4)) + 1), offset]);
     }
+    await engine.dispose();
+  });
+
+  it('shares a decode but keeps all four channels held until their latest replacement arrives', async () => {
+    const engine = await running({});
+    const { assets, sent, batches, ack } = sounds(2, 3);
+    const ready = vi.fn();
+    assetEvents.kitAssetsReady = { emit: ready };
+    const loading = engine.load(artifact('a'), { ...info(), assets });
+    await vi.waitFor(() => expect(sent).toHaveLength(8));
+    ack(8);
+    await vi.waitFor(() => expect(sent).toHaveLength(12));
+    ack(4);
+    await loading;
+    sent.length = 0;
+    const replace = (key: string, read = vi.fn(async () => Uint8Array.of(1))) =>
+      engine.setAssets(assets.map(slot => ({ ...slot, key, read })));
+    replace('superseded');
+    await vi.waitFor(() => expect(sent).toHaveLength(8));
+    const read = vi.fn(async () => Uint8Array.of(2));
+    replace('shared-replacement', read);
+    ack(8);
+    await vi.waitFor(() => expect(sent).toHaveLength(16));
+    expect(read).toHaveBeenCalledOnce();
+    ack(8);
+    await vi.waitFor(() => expect(sent).toHaveLength(20));
+    expect(sent.slice(16).map(([, offset]) => offset)).toEqual(
+      Array(4).fill(2 * ASSET_CHUNK_FRAMES),
+    );
+    ack(3);
+    expect(ready).not.toHaveBeenCalled();
+    ack(1);
+    expect(ready).toHaveBeenCalledExactlyOnceWith({ batch: 1 });
+    expect(batches).toEqual([...Array(12).fill(0), ...Array(16).fill(-1), ...Array(4).fill(1)]);
+    expect(made[0]!.sent).toEqual(['hold', 'start']);
+    expect(engine.stats.swaps).toBe(1);
+    await engine.dispose();
+  });
+
+  it('does not hold a completed replacement for an unrelated read', async () => {
+    const engine = await running({});
+    const { assets, sent, batches, ack } = sounds(2, 1);
+    const ready = vi.fn();
+    assetEvents.kitAssetsReady = { emit: ready };
+    const loading = engine.load(artifact('a'), { ...info(), assets });
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    ack(4);
+    await loading;
+    let finish!: (data: Uint8Array) => void;
+    const slow = new Promise<Uint8Array>(resolve => (finish = resolve));
+    engine.setAssets(
+      assets.slice(0, 2).map(slot => ({ ...slot, key: 'slow-replacement', read: () => slow })),
+    );
+    engine.setAssets(assets.slice(2).map(slot => ({ ...slot, key: 'ready-replacement' })));
+    await vi.waitFor(() => expect(sent).toHaveLength(6));
+    ack(2);
+    expect(ready).toHaveBeenCalledExactlyOnceWith({ batch: 1 });
+    finish(Uint8Array.of(1));
+    await engine.settled();
+    expect(batches).toEqual([0, 0, 0, 0, 1, 1, 2, 2]);
+    ack(2);
+    expect(ready).toHaveBeenLastCalledWith({ batch: 2 });
     await engine.dispose();
   });
 

@@ -102,8 +102,11 @@ interface Live {
   master: GainNode;
   /** Its context's input bus: what an effect hears goes in there. */
   input: GainNode;
-  /** Sounds whose last chunk has yet to be sent, and chunks the processor has yet to acknowledge. */
-  pending: Map<AssetLoad, () => void>;
+  /** Cancel a read, or null while writing a decoded pair to this processor. */
+  pending: Map<AssetLoad, (() => void) | null>;
+  /** Replacements sent together restart together after the last acknowledgement. */
+  batch: number;
+  replacing: boolean;
   reading: number;
   inFlight: number;
   renderDeadline: number;
@@ -571,6 +574,8 @@ export class AudioEngine {
       master,
       input,
       pending: new Map(),
+      batch: 0,
+      replacing: false,
       reading: 0,
       inFlight: 0,
       renderDeadline: 0,
@@ -865,7 +870,7 @@ export class AudioEngine {
     while (this.unsettled.size) await Promise.allSettled(this.unsettled);
   }
 
-  /** Read each sound once for both channels. A newer choice replaces only that pair's transfer. */
+  /** Samplers can share a decoding. Each processor owns its slot pairs and cancels only superseded transfers. */
   private sendAssets(live: Live, loads: AssetLoad[]) {
     const events = live.node.events as unknown as Record<string, { emit?: (p: unknown) => void }>;
     const used = () => this.current === live || this.loading?.live === live;
@@ -907,8 +912,16 @@ export class AudioEngine {
         }
         if (!current()) return;
         if (load.key) load.report?.(!!audio);
+        // Assign the batch when the data is ready. A slow unrelated read can finish in a later batch.
+        live.pending.set(load, null);
+        const batch = this.current === live ? live.batch + 1 : 0;
         const streams = due.map(l =>
-          streamAudio(audio ?? null, l.kind as 'left' | 'right', l.capacity ?? MIN_ASSET_FRAMES),
+          streamAudio(
+            audio ?? null,
+            l.kind as 'left' | 'right',
+            l.capacity ?? MIN_ASSET_FRAMES,
+            batch,
+          ),
         );
         while (current()) {
           const chunks = streams.map(s => s.next());
@@ -923,6 +936,7 @@ export class AudioEngine {
             live.inFlight++;
             try {
               events[due[index]!.event]!.emit!(chunk.value);
+              if (chunk.value.batch > 0) live.replacing = true;
             } catch (error) {
               live.inFlight--;
               throw error;
@@ -931,15 +945,25 @@ export class AudioEngine {
           // Give every other ready sound a turn before sending this one's next pair.
           await Promise.resolve();
         }
-        live.pending.delete(load);
       };
       this.settling(
-        send().catch(error => {
-          live.pending.delete(load);
-          this.events.error?.(`Could not read an asset: ${(error as Error).message}`);
-        }),
+        send()
+          .catch(error => {
+            this.events.error?.(`Could not read an asset: ${(error as Error).message}`);
+          })
+          .finally(() => {
+            live.pending.delete(load);
+            this.releaseAssets(live);
+          }),
       );
     }
+  }
+
+  private releaseAssets(live: Live) {
+    if (!live.replacing || live.inFlight || this.current !== live) return;
+    for (const cancel of live.pending.values()) if (!cancel) return;
+    live.replacing = false;
+    live.node.events.kitAssetsReady?.emit({ batch: ++live.batch } as never);
   }
 
   private wakeTransfers(live: Live) {
@@ -949,8 +973,9 @@ export class AudioEngine {
         !live.info.assets?.includes(load)
       ) {
         live.pending.delete(load);
-        cancel();
+        cancel?.();
       }
+    this.releaseAssets(live);
     for (const wake of live.waiting.splice(0)) wake();
   }
 
