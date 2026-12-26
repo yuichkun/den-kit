@@ -220,14 +220,21 @@ export function planLimit(headers: Record<string, string>): PlanLimit | undefine
   return busiest && { ...busiest, usedPercent: Math.round(busiest.usedPercent) };
 }
 
-export function connectionModels(c: Connection, usage?: (limit: PlanLimit) => void) {
+export function connectionModels(
+  c: Connection,
+  usage?: (limit: PlanLimit) => void,
+  access?: (rejected?: string) => Promise<string>,
+) {
   const models = createModels({
     authContext: { env: async () => undefined, fileExists: async () => false },
   });
   const auth = {
     apiKey: {
       name: 'Selected connection',
-      resolve: async () => ({ auth: { apiKey: c.route === 'ollama' ? 'ollama' : c.credential } }),
+      resolve: async () => {
+        const apiKey = c.route === 'plan' && access ? await access() : c.credential;
+        return { auth: { apiKey: c.route === 'ollama' ? 'ollama' : apiKey } };
+      },
     },
   };
   let provider: Provider;
@@ -265,15 +272,22 @@ export function connectionModels(c: Connection, usage?: (limit: PlanLimit) => vo
       api: anthropic ? anthropicMessagesApi() : openAIResponsesApi(),
     });
   }
-  if (c.route === 'plan' && usage) {
+  if (c.route === 'plan') {
+    let renewed: string | undefined;
     const stream = provider.streamSimple.bind(provider);
     provider.streamSimple = (model, context, options) =>
       stream(model, context, {
         ...options,
-        onResponse(response, selected) {
+        async onResponse(response, selected) {
           const limit = planLimit(response.headers);
-          if (limit) usage(limit);
-          return options?.onResponse?.(response, selected);
+          if (limit) usage?.(limit);
+          await options?.onResponse?.(response, selected);
+          if (response.status === 401 && access && options?.apiKey) {
+            if (options.apiKey === renewed) throw Error('The connection rejected the new token.');
+            renewed = await access(options.apiKey);
+            // Pi recognizes this retry guidance and repeats only the failed generation.
+            throw Error('Connection renewed. Please retry your request.');
+          }
         },
       });
   }

@@ -5,6 +5,7 @@ import type {
   AISettings,
   AISettingsInfo,
   AIWay,
+  LlmError,
   PlanLimit,
   RuntimeStatus,
 } from '../../src/host/ai.ts';
@@ -15,7 +16,7 @@ import {
   type TurnRequest,
   type TurnSink,
 } from '../runtime.ts';
-import type { ConversationEngine } from './engine.ts';
+import type { ConversationEngine, EngineSink } from './engine.ts';
 import { MAX_PARENT_TURNS, MAX_SECTIONS } from './limits.ts';
 import { offeredModels, type Connection, type Route } from './providers.ts';
 import { requestFailure } from './request-failure.ts';
@@ -42,7 +43,7 @@ export interface HostSetup {
   setupHint?: string;
   engine: () => Engine;
   enable: (route: Route, signal: AbortSignal) => Promise<Omit<SavedWay, 'settings'> | null>;
-  secret: (route: Route, way: SavedWay) => Promise<string | undefined>;
+  secret: (route: Route, way: SavedWay, rejected?: string) => Promise<string | undefined>;
   /** Lists the models a connected way offers today, so models released after it was connected appear. */
   models?: (
     route: Route,
@@ -420,15 +421,24 @@ export class RuntimeHost implements AgentRuntime {
     }
     const current: ActiveTurn = { sink, waiting: [] };
     this.active.set(request.id, current);
-    const outcome: TurnSink = {
+    const requireRenewal = (error: LlmError) => {
+      if (error.code === 'auth' && this.active.get(request.id) === current)
+        this.renew.set(id, this.setup.setupHint ?? error.fix ?? error.message);
+    };
+    const openingFailure = (error: unknown) => {
+      const failure = requestFailure(error, id, 'opening');
+      // Only the host can tell whether the plan sign-in itself needs renewal.
+      if (id === 'plan') requireRenewal(failure);
+      return failure;
+    };
+    const outcome: EngineSink = {
       call: sink.call,
       event: (event, agent) => {
         if (this.active.get(request.id) !== current) return;
         if (event.kind === 'thread' && !agent) this.setup.remember?.(event.thread, id, way);
         if (event.kind === 'done' && !agent) {
           if (id === 'plan' && event.rateLimit) this.rateLimit = event.rateLimit;
-          if (event.status === 'failed' && event.error.code === 'auth')
-            this.renew.set(id, this.setup.setupHint ?? event.error.fix ?? event.error.message);
+          if (id !== 'plan' && event.status === 'failed') requireRenewal(event.error);
           this.active.delete(request.id);
           if (event.status === 'completed') this.retried = false;
           for (const follow of current.waiting ?? []) refuseFollowUp(follow.sink);
@@ -437,6 +447,18 @@ export class RuntimeHost implements AgentRuntime {
         sink.event(event, agent);
       },
     };
+    if (id === 'plan') {
+      // A change in Settings must never switch an active request to another account.
+      outcome.planToken = async rejected => {
+        try {
+          const token = await this.setup.secret(id, way, rejected);
+          if (!token || token === rejected) throw Error('The connection needs authorization.');
+          return { token };
+        } catch (error) {
+          return { error: openingFailure(error).message };
+        }
+      };
+    }
     void this.prepare(request, id, way)
       .then(prepared => {
         if (this.active.get(request.id) !== current) return;
@@ -458,7 +480,7 @@ export class RuntimeHost implements AgentRuntime {
           kind: 'done',
           status: 'failed',
           ms: 0,
-          error: requestFailure(error, id, 'opening'),
+          error: openingFailure(error),
         }),
       );
   }
