@@ -400,6 +400,8 @@ export class PodSession {
     if (!this.host || this.repository === null) return this.boot();
     return this.enqueue(async () => {
       const host = this.host!;
+      // A save queued before Retry may already have repaired the project.
+      if (this.builder?.running && this.toolsStatus.is === 'ready') return host;
       if (this.builder?.running) throw new ProjectRetryFailed();
       await this.builderStart;
       if (this.builder?.running) throw new ProjectRetryFailed();
@@ -1347,7 +1349,6 @@ export class PodSession {
     // its marker before npm runs so Undo can reinstall the last working set.
     if (!first && !this.installFailed && pkg === this.installedFor) return;
     const started = performance.now();
-    const ready = this.toolsStatus.is === 'ready';
     const paused = !first && !!this.builder?.running;
     this.set({ is: 'installing', message: 'Installing project dependencies…' });
     let r: PodRunResult;
@@ -1383,9 +1384,17 @@ export class PodSession {
     }
     this.installFailed = false;
     this.installedFor = pkg;
-    // The builder may have finished restarting before npm returned its result.
-    if (!paused && ready) this.set(READY);
-    if (paused) this.builderReady();
+    if (paused) {
+      // alone() restarted the builder before we recorded the successful install.
+      this.builderReady();
+    } else if (!first && this.stopWatch) {
+      // A manifest edit can repair a stopped builder. Its last start can still be
+      // finishing when Undo lands. Startup and Retry start the builder separately.
+      await this.builderStart;
+      if (this.disposed || this.otherWork() || this.host?.closed) return;
+      this.crashes = 0;
+      await this.ensureBuilder();
+    }
   }
 
   /**
