@@ -14,7 +14,6 @@ import {
 } from '../work/playable.ts';
 import type { PlayableBuild } from '../work/work-file.ts';
 import { ASSETS, isContent, textFiles } from '../work/files.ts';
-import type { PatchDocument } from '../work/schema.ts';
 import { assetsOf } from '../work/ui.ts';
 import { currentAssets, generate } from '../sound/codegen.ts';
 import { checkPluginFiles } from '../screen/checks.ts';
@@ -69,16 +68,33 @@ function compileError(cause: unknown) {
   return 'Could not run the sound compiler. Check your connection and reopen den-kit to try again.';
 }
 
+/** The link request and sound file reads can outlast a knob edit or even the open work. */
+export function playableSnapshot(session: KitSession) {
+  const compiler = session.compiler;
+  return {
+    doc: session.doc.value,
+    compiler,
+    sound: compiler.cached(session.generated.value.hash),
+  };
+}
+
+export type PlayableSnapshot = ReturnType<typeof playableSnapshot>;
+
 export function buildPlayable(
   session: KitSession,
-  doc: PatchDocument,
+  snapshot: PlayableSnapshot,
 ): Promise<{ build: PlayableBuild; notes: string[]; missing: string[] }>;
 export function buildPlayable(
   session: KitSession,
-  doc: PatchDocument,
+  snapshot: PlayableSnapshot,
   share: Preparation,
 ): Promise<{ build: PlayableBuild; cover: Uint8Array }>;
-export async function buildPlayable(session: KitSession, doc: PatchDocument, share?: Preparation) {
+export async function buildPlayable(
+  session: KitSession,
+  snapshot: PlayableSnapshot,
+  share?: Preparation,
+) {
+  const { doc } = snapshot;
   const output = session.output.value;
   const notes: string[] = [];
   const missing: string[] = [];
@@ -134,7 +150,7 @@ export async function buildPlayable(session: KitSession, doc: PatchDocument, sha
   }
   const artifact = await prepare('compile', async signal => {
     try {
-      return await session.compileApart(doc, generated, signal);
+      return await session.compileApart(snapshot, generated, signal);
     } catch (cause) {
       throw new BuildError(compileError(cause), { cause });
     }

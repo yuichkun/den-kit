@@ -97,8 +97,13 @@ it('signs in, shares, updates the same link on request and stops sharing', async
   await button('Sign in with Google').click();
   await dialog.getByText(/search/i).waitFor();
   assert.deepEqual(titles, []);
+  let compiles = 0;
+  page.on('worker', worker => {
+    if (worker.url().includes('/compiler.worker.ts')) compiles++;
+  });
   await button('Share').click();
   assert.equal(await link.inputValue(), url);
+  assert.equal(compiles, 0, 'the knob moved during the link request still uses the live compile');
   assert.deepEqual(titles, ['Bass']);
   assert.deepEqual([...files.keys()].sort(), [
     'assets/take%20%40%2B1.bin',

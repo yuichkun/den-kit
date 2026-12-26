@@ -109,7 +109,7 @@ import {
   type PlayableBuild,
 } from '../work/work-file.ts';
 import { samplerNode } from './sampler.ts';
-import { buildPlayable } from './playable.ts';
+import { buildPlayable, playableSnapshot, type PlayableSnapshot } from './playable.ts';
 import { PARTS_FOLDER } from '../work/playable.ts';
 import { lookAt, type LookResult } from '../screen/look.ts';
 import {
@@ -1398,7 +1398,7 @@ export class KitSession {
     if (opened) {
       // Even identical source needs the new work's own compile, including on undo and redo.
       this.generated.value = this.generateLive(false);
-      this.engine.unload(this.generated.value.hash);
+      this.engine.unload(this.generated.value);
       this.scheduleCompile();
       return;
     }
@@ -1583,14 +1583,14 @@ export class KitSession {
 
   /** Compile a sound on a compiler of its own: the live work's compiles neither replace it nor are replaced by it. */
   async compileApart(
-    doc: PatchDocument,
+    { doc, compiler: live, sound }: PlayableSnapshot,
     generated: Generated,
     signal?: AbortSignal,
   ): Promise<Artifact> {
     signal?.throwIfAborted();
-    // An export keeps its snapshot even when the person opens another work.
-    const live = doc === this.doc.value ? this.compiler : undefined;
-    const hit = live?.cached(generated.hash);
+    // A codebox can choose a different sound on each compile. Solo and asset sizes can change the program.
+    if (sound?.hash === generated.hash) return sound;
+    const hit = live.cached(generated.hash);
     if (hit) return hit;
     const compiler = new CompileClient(this.compilerOptions);
     const stop = () => compiler.dispose();
@@ -1598,7 +1598,7 @@ export class KitSession {
     try {
       const artifact = await compiler.compile(generated, compileInputs(doc, generated));
       signal?.throwIfAborted();
-      live?.prime(artifact);
+      live.prime(artifact);
       return artifact;
     } finally {
       signal?.removeEventListener('abort', stop);
@@ -2226,11 +2226,12 @@ export class KitSession {
     }
   }
   private async writeWork() {
-    const doc = this.doc.value;
+    const snapshot = playableSnapshot(this);
+    const { doc } = snapshot;
     let build: PlayableBuild | undefined;
     let buildMissing: string[] = [];
     try {
-      const made = await buildPlayable(this, doc);
+      const made = await buildPlayable(this, snapshot);
       build = made.build;
       for (const note of made.notes) this.toast('warn', note);
       buildMissing = made.missing;

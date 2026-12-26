@@ -6,7 +6,12 @@ import type { Account } from '../host/index.ts';
 import type { accountSettings } from './account-settings.ts';
 import { useSession } from './context.ts';
 import { holdKeys } from './keys.ts';
-import { buildPlayable, BuildError, type PreparationProgress } from './playable.ts';
+import {
+  buildPlayable,
+  BuildError,
+  playableSnapshot,
+  type PreparationProgress,
+} from './playable.ts';
 import { getShare, publishShare, ShareError, stopShare } from './shares.ts';
 
 const props = defineProps<{ account: Account; login: ReturnType<typeof accountSettings> }>();
@@ -88,7 +93,8 @@ async function run(action: 'check' | 'publish' | 'stop') {
       state.value = { is: 'ready', id: null };
       status.value = { is: 'success', text: 'Sharing stopped. The old link no longer works.' };
     } else {
-      const doc = session.doc.value;
+      const snapshot = playableSnapshot(session);
+      const { doc } = snapshot;
       const assets = session.assetUrls.value;
       status.value = { is: 'busy', text: 'Requesting a link…', cancel: true };
       const result = await publishShare(props.account, {
@@ -97,7 +103,7 @@ async function run(action: 'check' | 'publish' | 'stop') {
         signal,
         async build() {
           unbuilt = true;
-          const made = await buildPlayable(session, doc, {
+          const made = await buildPlayable(session, snapshot, {
             signal,
             progress(value) {
               status.value = { is: 'preparing', ...value };
