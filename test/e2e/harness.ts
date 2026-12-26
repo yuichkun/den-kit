@@ -36,6 +36,8 @@ export interface Harness {
 export interface HarnessOptions {
   port?: number;
   env?: Record<string, string>;
+  /** Use Chromium's test devices for microphone capture. */
+  fakeMicrophone?: boolean;
   /** Start the local AI bridge (default true). */
   bridge?: boolean;
   runtime?: AgentRuntime;
@@ -108,6 +110,7 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
         ? ['--autoplay-policy=no-user-gesture-required']
         : [
             '--no-sandbox',
+            ...(options.fakeMicrophone ? ['--use-fake-device-for-media-stream'] : []),
             '--autoplay-policy=no-user-gesture-required',
             // Playwright disables third-party storage partitioning. Keep Chromium's
             // default so a work can register its worker inside the editor.

@@ -36,6 +36,10 @@ check that den-kit is turned on under **System Settings** → **Privacy & Securi
 ([Apple's guide](https://support.apple.com/guide/mac-help/control-access-to-the-microphone-on-mac-mchla1b1e1fe/mac)),
 or choose a test input.
 
+If **Input** says **Disconnected**, reconnect the same device. If the sound doesn't
+return, check your computer's default input and pick **Audio input (mic / line)** again
+to use it. Choose another input to stop waiting for the device.
+
 Choose the output device and volume in your computer's sound settings.
 
 ## An AI connection is unavailable

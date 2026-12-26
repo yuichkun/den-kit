@@ -262,7 +262,7 @@ export class KitSession {
   /** How many MIDI inputs are connected. */
   readonly midiInputs = ref(0);
   /** What an effect patch hears (test material or the audio input); the audio input from the start where a host runs the audio. */
-  readonly input = ref<TestSignal>('chords');
+  readonly input = ref<TestSignal | 'disconnected'>('chords');
   readonly generated = shallowRef<Generated>(generate(this.doc.value, catalog));
   readonly validation = computed(() => validate(this.doc.value, catalog));
   readonly issues = computed<Issue[]>(() => [
@@ -449,6 +449,8 @@ export class KitSession {
               if (message && !muted) this.toast('warn', message);
               this.healthMessage.value = muted ? message : '';
             },
+            inputLost: lost =>
+              (this.input.value = lost ? 'disconnected' : this.engine.testSignalKind),
             stopped: stopped => (this.soundStopped.value = stopped),
             error: message => this.toast('error', `Audio: ${message}`),
             startable: () => this.startHostedSound(),
