@@ -242,7 +242,7 @@ describe('replacing the audio context', () => {
   it('a sound fading out after a work closes receives no notes for the next work', async () => {
     const engine = await running({});
     await engine.load(artifact('a'), info());
-    engine.unload('b');
+    engine.unload({ hash: 'b', codeboxes: {} });
     engine.noteOn(48);
     expect(made[0]!.sent).toEqual([]);
     await engine.dispose();
@@ -252,7 +252,7 @@ describe('replacing the audio context', () => {
     const engine = await running({});
     await engine.load(artifact('a'), info());
     engine.panic();
-    engine.unload('a');
+    engine.unload({ hash: 'a', codeboxes: {} });
     expect(engine.currentHash).toBeNull();
     await engine.load(artifact('a'), info());
     expect(engine.currentHash).toBe('a');
@@ -271,11 +271,40 @@ describe('replacing the audio context', () => {
     await engine.dispose();
   });
 
+  it('starts a stopped sound with the next work’s own values, without a glide from the old work', async () => {
+    const engine = await running({});
+    await engine.load(artifact('a'), { ...info(), values: { gain: 1 } });
+    engine.panic();
+    engine.unload({ hash: 'a', codeboxes: {} });
+    await engine.load(artifact('a'), { ...info(), values: { gain: 0 } });
+    expect(made[0]!.dispose).toHaveBeenCalledOnce();
+    expect(vi.mocked(createNode).mock.calls[1]![2]).toEqual({ initial: { gain: 0 } });
+    expect(FakeContext.made[0]!.state).toBe('closed');
+    await engine.dispose();
+  });
+
+  it('retires a work’s processors before the next work plays, even through an empty patch', async () => {
+    const engine = await running({});
+    await engine.load(artifact('a'), info());
+    engine.unload();
+    engine.unload({ hash: 'b', codeboxes: {} });
+    await engine.load(artifact('b'), info());
+    expect(FakeContext.made[0]!.state).toBe('closed');
+    expect(made[1]!.ctx).not.toBe(made[0]!.ctx);
+
+    engine.panic();
+    engine.unload({ hash: 'b', codeboxes: { crush: 1 } });
+    await engine.load(artifact('b'), info());
+    expect(FakeContext.made[1]!.state).toBe('closed');
+    expect(made[2]!.ctx).not.toBe(made[1]!.ctx);
+    await engine.dispose();
+  });
+
   it('a note while a stopped patch is reopening waits for its fresh compile', async () => {
     const engine = await running({});
     await engine.load(artifact('a'), info());
     engine.panic();
-    engine.unload('a');
+    engine.unload({ hash: 'a', codeboxes: {} });
     engine.noteOn(48);
     expect(made[0]!.dispose).toHaveBeenCalledOnce();
     expect(engine.currentHash).toBeNull();

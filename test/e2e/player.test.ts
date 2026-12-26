@@ -229,6 +229,7 @@ describe('the playable build', () => {
     const { page, errors } = await openKit(h, { startScreen: true, start: false });
     // Low Res runs its Crusher codebox in the compiler.
     await page.getByTestId('start-screen').locator('[data-work=lofi]').click();
+    const isCompiler = (w: Worker) => w.url().includes('/compiler.worker.ts');
     const seen = new Set<Worker>();
     async function compiled() {
       const { status, message } = await waitCompiled(page);
@@ -236,7 +237,7 @@ describe('the playable build', () => {
       await page.waitForFunction(
         () => window.__kit.engine.currentHash === window.__kit.generated.value.hash,
       );
-      const workers = page.workers().filter(w => w.url().includes('/compiler.worker.ts'));
+      const workers = page.workers().filter(isCompiler);
       assert.equal(workers.length, 1);
       assert.ok(!seen.has(workers[0]!), 'the compiler belongs to this work alone');
       seen.add(workers[0]!);
@@ -247,6 +248,7 @@ describe('the playable build', () => {
       });
     }
     const original = await compiled();
+    const originalContext = await page.evaluateHandle(() => window.__kit.engine.ctx);
     await page.getByTestId('import-file').setInputFiles({
       name: 'Low_Res.denkit',
       mimeType: 'application/zip',
@@ -255,6 +257,8 @@ describe('the playable build', () => {
     await page.waitForFunction(id => window.__kit.doc.value.id !== id, original.id);
     const imported = await compiled();
     assert.equal(imported.hash, original.hash);
+    assert.equal(await originalContext.evaluate(ctx => ctx?.state), 'closed');
+    await originalContext.dispose();
     await page.getByTestId('patch-menu').click();
     await page.getByTestId('menu-new').click();
     await page.getByTestId('start-screen').locator('[data-card=pad]').click();
@@ -265,12 +269,34 @@ describe('the playable build', () => {
     await page.keyboard.press('ControlOrMeta+Shift+z');
     assert.deepEqual(await compiled(), pad);
 
+    // Hold the export before compilation. Turning a knob changes the document but keeps the sound's program.
+    const resonance = await page.evaluate(() => {
+      const kit = window.__kit;
+      kit.soundFramesOf = () =>
+        new Promise(resolve => {
+          (window as any).finishRead = () => resolve({});
+        });
+      return kit.doc.value.nodes.filter1!.values.resonance;
+    });
+    const started: Worker[] = [];
+    page.on('worker', worker => started.push(worker));
     await page.getByTestId('patch-menu').click();
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      page.getByRole('button', { name: 'Export', exact: true }).click(),
-    ]);
+    const pending = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.waitForFunction(() => !!(window as any).finishRead);
+    await page.locator('.vue-flow__node[data-id="filter1"] .grid-knob.big svg').first().hover();
+    await page.mouse.wheel(0, -100);
+    await page.waitForFunction(
+      before => window.__kit.doc.value.nodes.filter1!.values.resonance !== before,
+      resonance,
+    );
+    await page.evaluate(() => (window as any).finishRead());
+    const download = await pending;
     const file = entriesOf(readFileSync((await download.path())!));
+    const build = json(file.get('build/build.json'));
+    assert.equal(started.filter(isCompiler).length, 0);
+    assert.equal(build.document.nodes.filter1.values.resonance, resonance);
+    assert.equal(build.processor.hash, pad.hash);
     assert.deepEqual(file.get('build/processor.wasm'), pad.wasm);
     assert.deepEqual(errors, []);
     await page.close();

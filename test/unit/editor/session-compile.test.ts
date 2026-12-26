@@ -1,6 +1,7 @@
 // A compile belongs to the work that asked for it, including when the same patch opens again.
 import { describe, expect, it } from 'vite-plus/test';
 import { KitSession } from '../../../src/editor/session.ts';
+import { playableSnapshot } from '../../../src/editor/playable.ts';
 import type { WorkerLike } from '../../../src/sound/compile/compile-client.ts';
 import type { Artifact } from '../../../src/sound/compile/protocol.ts';
 import { emptyDocument } from '../../../src/work/schema.ts';
@@ -65,11 +66,46 @@ describe('the state of the compile', () => {
     expect(session.compile.value).toEqual({ is: 'ok' });
   });
 
+  it('keeps the exact compiled sound through a knob edit and an undo back to the work', async () => {
+    const { session, replies } = setup();
+    const first = session.compileNow();
+    replies[0]!();
+    const sound = await first;
+    const snapshot = playableSnapshot(session);
+    const generated = session.generated.value;
+    const edit = session.commit([{ op: 'setValue', node: 'cut1', port: 'hz', value: 444 }]);
+    expect(edit.ok).toBe(true);
+    expect(session.doc.value).not.toBe(snapshot.doc);
+    expect(session.generated.value.hash).toBe(generated.hash);
+    expect(await session.compileApart(snapshot, generated)).toBe(sound);
+
+    session.loadStarter('pad');
+    session.undo();
+    expect(session.doc.value.id).toBe(snapshot.doc.id);
+    expect(await session.compileApart(snapshot, generated)).toBe(sound);
+    expect(session.compiler.cached(generated.hash)).toBeUndefined();
+    expect(replies).toHaveLength(1);
+  });
+
+  it('recompiles a snapshot when its playable program differs from the live sound', async () => {
+    const { session, replies } = setup();
+    const first = session.compileNow();
+    replies[0]!();
+    const sound = await first;
+    const snapshot = playableSnapshot(session);
+    const generated = { ...session.generated.value, hash: 'different' };
+    const apart = session.compileApart(snapshot, generated);
+    replies[1]!();
+    const result = await apart;
+    expect(result).not.toBe(sound);
+    expect(session.compiler.cached(generated.hash)).toBe(result);
+  });
+
   it('keeps a playable build with its own snapshot across work changes', async () => {
     const { session, replies } = setup();
-    const doc = session.doc.value;
+    const snapshot = playableSnapshot(session);
     const generated = session.generated.value;
-    const apart = session.compileApart(doc, generated);
+    const apart = session.compileApart(snapshot, generated);
     session.loadStarter('bass');
     replies[0]!();
     expect((await apart).hash).toBe(generated.hash);
@@ -79,9 +115,11 @@ describe('the state of the compile', () => {
     replies[1]!();
     const live = await current;
     // The old build can also reach compilation after the switch while reading sound files.
-    const late = session.compileApart(doc, generated);
+    const late = session.compileApart(snapshot, generated);
     replies[2]!();
     expect(await late).not.toBe(live);
-    expect(await session.compileApart(session.doc.value, session.generated.value)).toBe(live);
+    expect(await session.compileApart(playableSnapshot(session), session.generated.value)).toBe(
+      live,
+    );
   });
 });
