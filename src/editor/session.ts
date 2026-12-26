@@ -1281,6 +1281,7 @@ export class KitSession {
 
   /** Undo the last step; what someone else changed after it stays (and is said in a toast). */
   undo() {
+    if (this.history.peek()?.replaced && !this.canLeave()) return null;
     const r = this.history.undo(this.doc.value, {
       catalog,
       check: doc =>
@@ -1306,6 +1307,7 @@ export class KitSession {
     return r.tx;
   }
   redo() {
+    if (this.history.redoEntries().at(-1)?.replaced && !this.canLeave()) return null;
     const r = this.history.redo(this.doc.value, { catalog });
     if (r) {
       this.historyMoves++;
@@ -2343,6 +2345,8 @@ export class KitSession {
       );
       return refused('other');
     }
+    // The person can keep typing while the file is read and checked.
+    if (!this.canLeave()) return false;
     this.replace(read.doc, 'Import');
     this.imported(bytes.length, read.report, took?.());
     this.report(read.report);

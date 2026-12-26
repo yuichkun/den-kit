@@ -3,7 +3,7 @@
 // its steps took), the project's files (edit one; ⌘S keeps it in the work, as
 // an undo step), a terminal into the pod (the AI's commands show here too, with
 // their output), and the pod check (what working in the pod feels like, measured).
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import ActivityIndicator from '../screen/ActivityIndicator.vue';
 import { useKeys, useSession } from './context.ts';
 import { GENERATED_FILES, checkPath, isGenerated, textFiles } from '../work/files.ts';
@@ -13,6 +13,8 @@ import { indent } from './indent.ts';
 import { PodCheck, secs } from '../workspace/pod-check.ts';
 import { statusFix, statusMessage } from '../workspace/pod-session.ts';
 import CodeArea from './CodeArea.vue';
+import CodeNotice from './CodeNotice.vue';
+import { useCodeChanges } from './code-draft.ts';
 import NetworkPanel from './NetworkPanel.vue';
 import { highlight, languageFor } from './highlight.ts';
 import { composing } from './keys.ts';
@@ -38,23 +40,45 @@ const files = computed(() => {
   );
 });
 const depth = (p: string) => p.split('/').length;
-const current = ref<string>(props.open ?? '');
-const draft = ref('');
-const dirty = computed(() => draft.value !== text(current.value));
+function available(path?: string | null) {
+  if (path && files.value.includes(path)) return path;
+  return (
+    files.value.find(f => f.startsWith('src/parts/')) ??
+    files.value.find(f => f === 'AGENTS.md') ??
+    files.value.find(f => !isGenerated(f))!
+  );
+}
+const current = ref(available(props.open));
 const readOnly = computed(() => isGenerated(current.value));
-function text(path: string): string {
+/** A removed file is different from one whose text is empty. */
+function saved(): string | undefined {
+  const path = current.value;
   if (GENERATED_FILES.has(path)) return pod?.controls ?? '';
   if (isGenerated(path)) return kit[path] ?? '';
-  return (project.value?.files ?? templateFiles())[path] ?? '';
+  return (project.value?.files ?? templateFiles())[path];
+}
+const draft = ref(saved());
+const {
+  changed,
+  unapplied: dirty,
+  reload,
+  applied,
+} = useCodeChanges({
+  saved,
+  draft: () => draft.value,
+  load: text => (draft.value = text),
+  key: text => text,
+});
+function show(path: string) {
+  current.value = path;
+  reload();
 }
 function canLeave() {
   return !dirty.value || confirm(`Leave ${current.value} without keeping your changes?`);
 }
 defineExpose({ canLeave });
 function select(path: string) {
-  if (!canLeave()) return;
-  current.value = path;
-  draft.value = text(path);
+  if (canLeave()) show(path);
 }
 watch(
   () => props.open,
@@ -62,19 +86,14 @@ watch(
     if (p) select(p);
   },
 );
-watch(
-  () => text(current.value),
-  (now, before) => {
-    if (draft.value === before) draft.value = now;
-  },
-);
-onMounted(() => {
-  if (!files.value.includes(current.value))
-    current.value = files.value.find(f => f.startsWith('src/parts/')) ?? 'AGENTS.md';
-  draft.value = text(current.value);
+// A different work owns a new draft even when the path and text are identical.
+watch(session.loadEpoch, () => show(available(current.value)), { flush: 'sync' });
+watch(draft, text => {
+  if (text === undefined) show(available());
 });
-function keep() {
-  if (readOnly.value || !dirty.value) return;
+function keep(overwrite = false) {
+  if (readOnly.value || !dirty.value || draft.value === undefined || (changed.value && !overwrite))
+    return;
   const r = session.commit(
     [
       {
@@ -84,8 +103,26 @@ function keep() {
     ],
     { label: `Edit ${current.value}` },
   );
-  if (!r.ok) session.toast('warn', r.error.message);
+  if (r.ok) applied();
+  else session.toast('warn', r.error.message);
 }
+const notice = computed(() => {
+  if (!changed.value) return null;
+  const removed = saved() === undefined;
+  return {
+    text: removed
+      ? 'This file was deleted while you were editing.'
+      : 'This file changed while you were editing.',
+    actions: [
+      { id: 'load', label: removed ? 'Discard my changes' : 'Use the changed code', run: reload },
+      {
+        id: 'overwrite',
+        label: removed ? 'Restore with my changes' : 'Keep mine instead',
+        run: () => keep(true),
+      },
+    ],
+  };
+});
 const newPath = ref('');
 function create() {
   const path = newPath.value.trim().replace(/^\.?\//, '');
@@ -105,8 +142,7 @@ function create() {
   );
   if (r.ok) {
     newPath.value = '';
-    current.value = path;
-    draft.value = '';
+    show(path);
   }
 }
 function remove() {
@@ -116,8 +152,7 @@ function remove() {
   session.commit([{ op: 'setProjectFiles', files: { [current.value]: null } }], {
     label: `Delete ${current.value}`,
   });
-  current.value = files.value.find(f => f !== current.value) ?? 'AGENTS.md';
-  draft.value = text(current.value);
+  show(available());
 }
 function editorKey(e: KeyboardEvent) {
   if (composing(e)) return;
@@ -324,16 +359,16 @@ export function podCheck(): PodCheck {
           <span v-if="readOnly" class="muted small"
             >made by den-kit from the patch (read only)</span
           >
-          <span v-else-if="dirty" class="muted small"
+          <span v-else-if="dirty && !changed" class="muted small"
             >changed — {{ keyName('mod+S') }} keeps it in the work</span
           >
           <span class="spacer" />
           <button
             v-if="!readOnly"
             class="small primary"
-            :disabled="!dirty"
+            :disabled="!dirty || changed"
             data-testid="file-keep"
-            @click="keep"
+            @click="keep()"
           >
             Keep <kbd>{{ keyName('mod+S') }}</kbd>
           </button>
@@ -345,8 +380,11 @@ export function podCheck(): PodCheck {
             Delete
           </button>
         </div>
+        <CodeNotice v-if="notice" v-bind="notice" />
         <CodeArea
-          v-model="draft"
+          :key="session.loadEpoch.value + ':' + current"
+          :model-value="draft ?? ''"
+          @update:model-value="draft = $event"
           class="code"
           :language="languageFor(current)"
           :readonly="readOnly"
@@ -556,7 +594,7 @@ export function podCheck(): PodCheck {
 }
 .editor {
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 }
@@ -569,6 +607,7 @@ export function podCheck(): PodCheck {
   font-size: 12.5px;
 }
 .code {
+  grid-row: 3;
   --code-bg: var(--app-field);
   --code-fg: var(--text-primary);
   --code-font: 12.5px/1.45 var(--font-mono);

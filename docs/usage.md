@@ -385,6 +385,10 @@ A code part draws part of the plugin screen. Open **Code** to edit its source fi
 and run commands in the work's web project. The [code-part guide](../pod-template/AGENTS.md)
 and the [API definitions](../pod-template/src/kit/index.ts) describe how to write one.
 
+If the file changes while you type, **Keep** and `⌘S` wait for you to choose.
+**Use the changed code** loads the file from the work. **Keep mine instead**
+replaces it with your edit, which you can undo in one step.
+
 Code tools run in BrowserPod without an account or key. On first use, den-kit
 downloads the runtime and installs the project's packages.
 
