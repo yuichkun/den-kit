@@ -42,6 +42,8 @@ export type OfAccount =
       | { is: 'read' }
       | {
           is: 'unsent';
+          /** A Settings edit is a patch. Absent for a complete answer. */
+          edited?: DataKind[];
           /** Switches the person turned off, even if another device has already done so. */
           turnedOff?: DataKind[];
           attempt?: { id: string; answer: Answer; superseded?: true };
@@ -153,6 +155,11 @@ function readOfAccount(value: unknown): OfAccount | null {
     const kinds = value.turnedOff;
     const turnedOff = DATA_KINDS.filter(kind => !answer[kind] && kinds.includes(kind));
     if (turnedOff.length) account.turnedOff = turnedOff;
+  }
+  if (account.is === 'unsent' && Array.isArray(value.edited)) {
+    const kinds = value.edited;
+    const edited = DATA_KINDS.filter(kind => kinds.includes(kind));
+    if (edited.length) account.edited = edited;
   }
   return account;
 }
@@ -329,7 +336,22 @@ export function answered(
     given = both(given, current.answer);
   // A choice made against the account can only turn things off on this device, even if
   // the session ended before the save finished. Never copy an account yes to the device.
-  const device = previous?.of === 'account' ? keepOff(kept.device, given) : given;
+  const device = previous?.of === 'account' ? keepOff(kept.device, given) : { ...given };
+  // A Settings edit identifies only the switches the person chose. Keep that
+  // distinction through a delayed first read, consecutive edits and a restart.
+  // An account permission learned during a save must never enter the device answer.
+  const changed = DATA_KINDS.filter(kind =>
+    edit === 'apply'
+      ? before.heldOff?.includes(kind) && basis?.is === 'read' && basis.answer[kind]
+      : edit === 'answer' || edit === 'reconcile' || edit === kind,
+  );
+  const edited = DATA_KINDS.filter(
+    kind =>
+      changed.includes(kind) ||
+      (current?.is === 'unsent' && (!current.edited || current.edited.includes(kind))),
+  );
+  if (current && current.is !== 'unknown')
+    for (const kind of DATA_KINDS) if (!changed.includes(kind)) given[kind] = current.answer[kind];
   const heldOff = kept.heldOff?.filter(
     kind => !given[kind] || (edit !== 'answer' && edit !== kind),
   );
@@ -358,14 +380,15 @@ export function answered(
         is: 'unsent',
         answer: given,
         updatedAt: kept.account.is === 'unknown' ? null : kept.account.updatedAt,
-        ...(previous?.of !== 'account' && { fromDevice: true }),
+        ...((previous?.of !== 'account' || (!kept.accountScope && local)) && { fromDevice: true }),
+        ...(edited.length < DATA_KINDS.length && { edited }),
         ...(turnedOff.length && { turnedOff }),
         ...(current?.is === 'unsent' &&
           current.attempt && {
             attempt: { ...current.attempt, superseded: true },
           }),
       },
-      untold: [],
+      untold: kept.untold.filter(kind => given[kind] && !changed.includes(kind)),
       // The session may have expired while the host saved this change.
       unconfirmed: kept.unconfirmed || (!!basis && !current),
     },
@@ -419,6 +442,11 @@ export function accountSays(
     if (!usable(answer)) return { ...kept, account: { ...kept.account, updatedAt } };
     const pending = kept.account.answer;
     const merged = both(pending, answer);
+    // Until the first account read, an untouched switch only describes this
+    // device. The service remains authoritative for that switch.
+    if (kept.account.edited)
+      for (const kind of DATA_KINDS)
+        if (!kept.account.edited.includes(kind)) merged[kind] = answer[kind];
     if (attempt && DATA_KINDS.some(kind => !attempt.answer[kind] && pending[kind] && !merged[kind]))
       unconfirmed = true;
     // An explicit no advances the revision even when it matches the service. A yes
@@ -447,6 +475,8 @@ export function accountSays(
   const account: OfAccount = { is, answer, updatedAt };
   if (account.is === 'unsent' && kept.account.is === 'unsent' && kept.account.turnedOff)
     account.turnedOff = kept.account.turnedOff;
+  if (account.is === 'unsent' && kept.account.is === 'unsent' && kept.account.edited)
+    account.edited = kept.account.edited;
   const next = settle({ ...kept, device, account }, 'account', env);
   const active = inForce(next)?.answer;
   const followed: Kept = {
@@ -498,6 +528,7 @@ export function accountHas(kept: Kept, answer: Answer, updatedAt: number): Kept 
     updatedAt,
     ...(kept.account.fromDevice && { fromDevice: true }),
     ...(is === 'unsent' && kept.account.turnedOff && { turnedOff: kept.account.turnedOff }),
+    ...(is === 'unsent' && kept.account.edited && { edited: kept.account.edited }),
   };
   return { ...kept, account };
 }

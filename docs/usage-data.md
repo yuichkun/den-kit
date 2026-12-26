@@ -190,8 +190,10 @@ answer given here becomes the account's. Turning usage data off while signed in 
 receiver to delete what every app and browser linked to the account sent, and an account's no
 at sign-in has what this one sent before deleted as well.
 
-Each switch has its own answer. Changing one leaves the other answer alone. A pause
-while den-kit checks the account does not change a saved answer or delete past data.
+Changing one switch leaves the other answer alone, even while den-kit waits for the
+first account check. A notice about the other switch still appears when you close
+Settings. A pause during a check does not change a saved answer or delete records
+already sent.
 
 | What happens                                                             | What den-kit can send                                                                                                                 |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
