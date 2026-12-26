@@ -178,24 +178,31 @@ export class Feedback {
   private readonly session: KitSession;
   private readonly account: Account;
   private readonly picture: PagePicture | null;
+  private draftKnown: boolean;
 
   constructor(session: KitSession, account: Account, picture: PagePicture | null) {
     this.session = session;
     this.account = account;
     this.picture = picture;
     const storage = session.host?.storage;
+    this.draftKnown = !storage;
     // What was written before the page was left, as a sign-in in a browser leaves it.
     void storage
       ?.read(DRAFT_KEY)
       .then(kept => {
         if (kept && !this.text.value) this.text.value = kept;
+        this.draftKnown = true;
       })
       .catch(() => {});
     let waiting: ReturnType<typeof setTimeout> | undefined;
     this.keep = () => {
       clearTimeout(waiting);
       const text = this.text.value;
-      void (text ? storage?.write(DRAFT_KEY, text) : storage?.remove(DRAFT_KEY))?.catch(() => {});
+      void (text ? storage?.write(DRAFT_KEY, text) : storage?.remove(DRAFT_KEY))
+        ?.then(() => {
+          this.draftKnown = true;
+        })
+        .catch(() => {});
     };
     watch(this.text, () => {
       clearTimeout(waiting);
@@ -430,9 +437,9 @@ export class Feedback {
     this.files.value = this.files.value.filter((_, i) => i !== index);
   }
 
-  /** The draft, for the AI. */
-  read(): string {
-    return this.text.value;
+  /** The AI can edit only a loaded draft that the person is not sending. */
+  read(): string | null {
+    return this.draftKnown && this.state.value.is !== 'sending' ? this.text.value : null;
   }
   /** The AI writes the draft: the form opens with it, so that the person reads it and sends it themselves. */
   write(text: string): void {
@@ -516,7 +523,7 @@ export class Feedback {
         },
       });
       if (signal.aborted) return;
-      // What the AI wrote while this was on its way is the next draft.
+      // Clear only the text that was sent.
       if (this.text.value === text) this.text.value = '';
       this.without.value = new Set();
       this.choice.value = null;

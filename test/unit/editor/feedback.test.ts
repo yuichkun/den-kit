@@ -14,7 +14,7 @@ import {
   workToSend,
 } from '../../../src/editor/feedback.ts';
 import { KitSession } from '../../../src/editor/session.ts';
-import type { Account, ConversationLine, Picture } from '../../../src/host/index.ts';
+import type { Account, ConversationLine, Host, Picture } from '../../../src/host/index.ts';
 import { catalog } from '../../../src/sound/blocks/index.ts';
 import type { Intent } from '../../../src/work/ops.ts';
 import { starter } from '../../../src/work/starters.ts';
@@ -31,8 +31,9 @@ const sampler = (id: string, name: string): Intent => ({
   node: { id, type: 'den.samplePlayer', config: { sound: `assets/${name}.wav` } },
 });
 
-function makeSession(intents: Intent[] = []) {
+function makeSession(intents: Intent[] = [], host?: Host) {
   const session = new KitSession({
+    host,
     storage: null,
     createWorker: () =>
       ({
@@ -271,6 +272,37 @@ describe('the form', () => {
     expect(failing.screenshot.value).toBe(null);
   });
 
+  it('does not offer the AI an empty draft while the saved text is loading', async () => {
+    let restore!: (text: string) => void;
+    const saved = new Promise<string>(resolve => (restore = resolve));
+    const { account } = service();
+    const storage = {
+      read: async (key: string) => (key === 'den-kit:feedback-draft' ? saved : null),
+      write: vi.fn().mockResolvedValue(undefined),
+    };
+    const feedback = makeSession([], { storage, account } as unknown as Host).feedback!;
+    expect(feedback.read()).toBeNull();
+    restore('A note sticks.');
+    await vi.waitFor(() => expect(feedback.read()).toBe('A note sticks.'));
+  });
+
+  it('offers the draft to the AI after a failed read once the person saves their text', async () => {
+    const { account } = service();
+    const storage = {
+      read: async (key: string) => {
+        if (key === 'den-kit:feedback-draft') throw Error('Read failed');
+        return null;
+      },
+      write: vi.fn().mockResolvedValue(undefined),
+    };
+    const feedback = makeSession([], { storage, account } as unknown as Host).feedback!;
+    await feedback.open();
+    expect(feedback.read()).toBeNull();
+    feedback.text.value = 'A note sticks.';
+    feedback.keep();
+    await vi.waitFor(() => expect(feedback.read()).toBe('A note sticks.'));
+  });
+
   it('opens with what the AI wrote, leaves the keyboard alone, and gives the AI the draft back', async () => {
     const feedback = new Feedback(makeSession(), service().account, null);
     expect(feedback.read()).toBe('');
@@ -412,7 +444,10 @@ describe('sending', () => {
     await feedback.open();
     feedback.text.value = 'A wish.';
     feedback.toggle('work', false);
-    await feedback.send();
+    const sending = feedback.send();
+    expect(feedback.read()).toBeNull();
+    await sending;
+    expect(feedback.read()).toBe('A wish.');
     expect(feedback.state.value).toMatchObject({
       is: 'failed',
       text: expect.stringMatching(/not taking feedback/),
@@ -482,7 +517,7 @@ describe('sending', () => {
     expect(last.diagnostics.state.view).toBe('sound');
   });
 
-  it('keeps what the AI wrote while a feedback was on its way as the next draft', async () => {
+  it('keeps a draft that differs from the text that was sent', async () => {
     let release!: () => void;
     const held = new Promise<void>(resolve => (release = resolve));
     const { account, fetch } = service();
