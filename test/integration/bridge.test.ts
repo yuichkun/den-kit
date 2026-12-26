@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vite-plus/
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import { request } from 'node:http';
 import { BRIDGE_VERSION, createBridge, type Bridge } from '../../bridge/server.ts';
 import type { AgentRuntime } from '../../bridge/runtime.ts';
@@ -96,6 +96,31 @@ describe('connection policy', () => {
     }).catch(() => null);
     expect(res?.status ?? 404).not.toBe(101);
   });
+
+  it('rejects an invalid request target before serving the page', async () => {
+    const b = await bridge({ handleHttp: (_req, res) => res.writeHead(200).end() });
+    const response = await fetch(`http://127.0.0.1:${b.port}//`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it('can shut down even if the peer keeps a refused upgrade open', async ({ onTestFinished }) => {
+    const b = await createBridge();
+    const peer = createConnection({ host: '127.0.0.1', port: b.port, allowHalfOpen: true });
+    onTestFinished(async () => {
+      peer.destroy();
+      if (b.server.listening) await b.close();
+    });
+    peer.write(
+      'GET // HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n',
+    );
+    let reply = '';
+    for await (const chunk of peer) reply += chunk;
+    expect(reply).toMatch(/^HTTP\/1\.1 404 /);
+    await b.close();
+    expect(peer.writable).toBe(true);
+  }, 5000);
 
   it('origins can be replaced after start (the harness learns its port late)', async () => {
     const b = await bridge({ origins: [] });
@@ -261,7 +286,7 @@ describe('the same tab on a new socket', () => {
 });
 
 describe('shutdown', () => {
-  it('closes a connected editor and an unfinished HTTP response', async () => {
+  it('closes an editor, a socket awaiting hello and an unfinished HTTP response', async () => {
     const b = await createBridge({
       origins: [ORIGIN],
       handleHttp(_req, res) {
@@ -272,12 +297,14 @@ describe('shutdown', () => {
     let closing: Promise<void> | undefined;
     try {
       const tab = await hello(b);
+      const pending = await connect(wsUrl(b), ORIGIN);
       const response = await fetch(`http://127.0.0.1:${b.port}/pending`);
       const reader = response.body!.getReader();
       expect(new TextDecoder().decode((await reader.read()).value)).toBe('partial');
       closing = b.close();
       await closing;
       await tab.closed;
+      expect((await pending.closed).code).toBe(1006);
       await expect(reader.read()).rejects.toThrow();
       expect(b.tabs()).toEqual([]);
     } finally {
