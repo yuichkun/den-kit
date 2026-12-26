@@ -191,7 +191,7 @@ function apply(over = false) {
   draft.applied();
   draft.ask.value = null;
   // A port that is gone takes its cables with it: say so, or the sound just stops.
-  const dropped = droppedCables(before, session.doc.value, props.id);
+  const dropped = droppedCables(before, session.doc.value);
   if (dropped.length)
     session.toast(
       'warn',

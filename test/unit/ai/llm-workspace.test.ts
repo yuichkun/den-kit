@@ -402,6 +402,88 @@ describe('LlmWorkspace', () => {
     expect(into()).toEqual([]);
   });
 
+  it('only reports cables removed by the edit that lands after compilation', async () => {
+    const initial = applyIntents(starter('bass', catalog), BOX, catalog).doc;
+    const { ws, state } = workspace(
+      {
+        compile: async () => {
+          state.live = applyIntents(
+            state.live,
+            [{ op: 'disconnectInput', to: { node: 'box1', port: 'in' } }],
+            catalog,
+          ).doc;
+          return { ok: true, ms: 10 };
+        },
+      },
+      initial,
+    );
+    const result = await ws.call('kit_write_codebox', {
+      node: 'box1',
+      code: "import { defineSubgraph, f32 } from '@unworklet/core';\nexport default defineSubgraph(() => ({ tick: () => ({ out: f32(0) }) }));",
+      inputs: [],
+      outputs: [{ id: 'out', type: 'signal' }],
+    });
+    expect(result.success, result.text).toBe(true);
+    expect(state.live.nodes.box1.ports?.inputs).toEqual([]);
+    expect(result.text).not.toContain('Disconnected');
+  });
+
+  it.each([false, true])(
+    'kit_write_codebox lists both cables to a removed part parameter (nested %s)',
+    async nested => {
+      const initial = applyIntents(starter('bass', catalog), BOX, catalog).doc;
+      const signal = (id: string) => ({ id, type: 'signal' as const });
+      const group = (node: string, port: string, id: string): Intent[] => [
+        { op: 'makePart', ids: [node], id, name: id },
+        { op: 'addParam', part: id, node, port, id: 'amount' },
+      ];
+      const part = nested ? 'rack' : 'fx';
+      const doc = applyIntents(
+        initial,
+        [
+          {
+            op: 'setCode',
+            node: 'box1',
+            code: initial.nodes.box1.code!,
+            ports: {
+              inputs: [signal('in'), signal('depth')],
+              outputs: [signal('out')],
+            },
+          },
+          ...group('box1', 'depth', 'fx'),
+          ...(nested ? group('fx1', 'amount', 'rack') : []),
+          { op: 'addNode', node: { id: part + '2', type: 'kit.part', part } },
+          { op: 'addNode', node: { id: 'mod', type: 'den.lfo' } },
+          ...['1', '2'].map(suffix => ({
+            op: 'connect' as const,
+            from: { node: 'mod', port: 'out' },
+            to: { node: part + suffix, port: 'amount' },
+          })),
+        ],
+        catalog,
+      ).doc;
+      const { ws, state } = workspace({}, doc);
+      const before = state.live.edges;
+      const write = (inputs: object[]) =>
+        ws.call('kit_write_codebox', {
+          node: 'box1',
+          code: state.live.nodes.box1.code,
+          inputs: [signal('in'), ...inputs],
+          outputs: [signal('out')],
+        });
+      const rename = await write([{ ...signal('mix'), was: 'depth' }]);
+      expect(rename.success, rename.text).toBe(true);
+      expect(rename.text).not.toContain('Disconnected');
+      expect(state.live.edges).toEqual(before);
+      const remove = await write([]);
+      expect(remove.success, remove.text).toBe(true);
+      expect(remove.text).toMatch(/Disconnected .*part parameter.*was/);
+      for (const suffix of ['1', '2'])
+        expect(remove.text).toContain(`mod.out → ${part}${suffix}.amount`);
+      expect(Object.values(state.live.edges).some(e => e.from.node === 'mod')).toBe(false);
+    },
+  );
+
   it.each([
     ['inputs', 'x', /inputs.*(array|list)/i],
     ['outputs', 'x', /outputs.*(array|list)/i],

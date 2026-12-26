@@ -1814,6 +1814,65 @@ describe('the Sound view', () => {
     await page.close();
   });
 
+  it('codebox: removing a part parameter names the cables on both uses and undo restores them', async () => {
+    const { page, errors } = await fresh();
+    await kit(page, k => {
+      const wire = (node: string) => ({
+        op: 'connect',
+        from: { node: 'mod', port: 'out' },
+        to: { node, port: 'amount' },
+      });
+      const result = k.commit([
+        {
+          op: 'addNode',
+          node: {
+            id: 'box',
+            type: 'kit.codebox',
+            pos: { x: 0, y: 600 },
+            ports: {
+              inputs: [
+                { id: 'in', type: 'signal' },
+                { id: 'depth', type: 'signal' },
+              ],
+              outputs: [{ id: 'out', type: 'signal' }],
+            },
+          },
+        },
+        { op: 'connect', from: { node: 'gain1', port: 'out' }, to: { node: 'box', port: 'in' } },
+        {
+          op: 'connect',
+          from: { node: 'box', port: 'out' },
+          to: { node: 'out1', port: 'left' },
+          replace: true,
+        },
+        { op: 'makePart', ids: ['box'], id: 'fx', name: 'FX' },
+        { op: 'addParam', part: 'fx', node: 'box', port: 'depth', id: 'amount' },
+        { op: 'addNode', node: { id: 'fx2', type: 'kit.part', part: 'fx' } },
+        { op: 'addNode', node: { id: 'mod', type: 'den.lfo' } },
+        wire('fx1'),
+        wire('fx2'),
+      ]);
+      if (!result.ok) throw result.error;
+      if (!k.enterPart('fx1')) throw new Error('Cannot open FX');
+    });
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    const before = await snapshot(page);
+    await page.locator('.vue-flow__node[data-id="box"] button.code').click();
+    const editor = page.getByTestId('codebox-editor');
+    await editor.locator('.port button').nth(1).click();
+    await editor.locator('button.primary').click();
+    const warning = page.getByTestId('toast').filter({ hasText: 'Disconnected 2 cables' });
+    await warning.waitFor({ state: 'visible', timeout: 5000 });
+    const text = await warning.innerText();
+    for (const use of ['fx1', 'fx2']) assert.ok(text.includes(`mod.out → ${use}.amount`), text);
+    assert.equal((await waitCompiled(page)).status, 'ok');
+    await editor.getByText('Close', { exact: true }).click();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+    assert.equal(await snapshot(page), before);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('codebox: a port added in the editor, undone and redone while it is open, is still the port its row renames', async () => {
     const { page, errors } = await fresh();
     const box = (inputs: string) =>

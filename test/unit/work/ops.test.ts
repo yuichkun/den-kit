@@ -531,7 +531,7 @@ describe('ops: rejection keeps the document untouched', () => {
         ports: { inputs: sig('in'), outputs: sig('out') },
       });
       expect(cables(r.doc)).toEqual(['box1.out->out1.left', 'osc1.out->box1.in']);
-      expect(droppedCables(doc, r.doc, 'box1').map(e => e.from.node)).toEqual(['knob1']);
+      expect(droppedCables(doc, r.doc).map(e => e.from.node)).toEqual(['knob1']);
       undone(doc, r);
     });
     it('without renames, a new name is a port removed and another added', () => {
