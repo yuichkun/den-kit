@@ -399,10 +399,9 @@ export class PodSession {
     if (!this.host || this.repository === null) return this.boot();
     return this.enqueue(async () => {
       const host = this.host!;
-      // A save queued before Retry may already have repaired the project.
-      if (this.builder?.running && this.toolsStatus.is === 'ready') return host;
-      if (this.builder?.running) throw new ProjectRetryFailed();
+      // A save queued before Retry can be repairing the project, including automatic restarts.
       await this.builderStart;
+      if (this.builder?.running && this.toolsStatus.is === 'ready') return host;
       if (this.builder?.running) throw new ProjectRetryFailed();
       this.crashes = 0;
       this.set({ is: 'starting', message: 'Restarting code tools…' });
@@ -1393,7 +1392,8 @@ export class PodSession {
     }
     this.dependencies = { is: 'installed', manifest: pkg };
     if (paused) {
-      // alone() restarted the builder before we recorded the successful install.
+      // A builder resumed by alone() may have stopped before the install result was known.
+      if (!this.builder?.running && this.toolsStatus.is === 'starting') await this.ensureBuilder();
       this.builderReady();
     } else if (!first) {
       // An edit can repair the first install, even during startup's catch-up.
@@ -1477,6 +1477,18 @@ export class PodSession {
       })
       .finally(() => {
         this.builderStart = null;
+        // A crash before the ready signal belongs to this start. Let its callers
+        // wait for the automatic restart too, including a Retry queued behind a save.
+        if (
+          this.builder &&
+          !this.builder.running &&
+          this.toolsStatus.is === 'starting' &&
+          this.dependencies.is === 'installed' &&
+          !this.disposed &&
+          host === this.host &&
+          !this.otherWork()
+        )
+          return this.ensureBuilder();
       });
     return this.builderStart;
   }
@@ -1533,10 +1545,8 @@ export class PodSession {
         return;
       }
       this.set({ is: 'starting', message: 'Restarting the project builder…' });
-      void Promise.resolve(this.builderStart).then(() => {
-        if (this.builder === worker && !this.disposed && !this.otherWork())
-          return this.ensureBuilder();
-      });
+      // A pending install or start owns the restart until it finishes.
+      if (!this.builderStart && this.dependencies.is === 'installed') void this.ensureBuilder();
     };
     void worker.done.then(ended, ended);
     const deadline = Date.now() + 180_000;

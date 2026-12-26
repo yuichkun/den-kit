@@ -57,6 +57,7 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
   const starts: PreviewProcess[] = [];
   const commands: Array<{ script: string; cwd?: string }> = [];
   let next = initial;
+  let earlyExits = 0;
   let installationFails = false;
   let stopFails = false;
   const network: boolean[] = [];
@@ -91,7 +92,11 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
     start(_name, _script, options) {
       const process = new PreviewProcess();
       starts.push(process);
-      if (next === 'ready') queueMicrotask(() => options?.onOutput?.('Project builder ready.\n'));
+      if (earlyExits > 0) {
+        earlyExits--;
+        setTimeout(() => process.crash(), 5);
+      } else if (next === 'ready')
+        queueMicrotask(() => options?.onOutput?.('Project builder ready.\n'));
       return process;
     },
     async writeFile(path, content) {
@@ -121,6 +126,9 @@ function harness(initial: 'ready' | 'hang' = 'ready') {
     unrelated,
     setNext(value: 'ready' | 'hang') {
       next = value;
+    },
+    stopBeforeReady(count: number) {
+      earlyExits = count;
     },
     failInstallation(value: boolean) {
       installationFails = value;
@@ -191,25 +199,30 @@ describe('edits during project startup', () => {
     expect(h.create).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the repaired builder when a save and Retry arrive together', async () => {
-    const h = harness();
-    h.failInstallation(true);
-    await boot(h);
-    h.failInstallation(false);
-    const doc = h.session.doc as Ref<PatchDocument>;
-    const manifest = textFiles(doc.value.files)['package.json']! + '\n';
-    doc.value = {
-      ...doc.value,
-      files: { ...doc.value.files, 'package.json': { text: manifest } },
-    };
-    const retry = h.pod.retry();
-    await vi.advanceTimersByTimeAsync(1000);
-    await retry;
-    expect(h.pod.status.value.is).toBe('ready');
-    expect(h.network).toEqual([true, false, true, false]);
-    expect(h.starts).toHaveLength(1);
-    expect(await h.pod.readFile('package.json')).toBe(manifest);
-  });
+  it.each([0, 1, 2])(
+    'keeps the repaired builder when a save and Retry arrive together (%i early exits)',
+    async exits => {
+      const h = harness();
+      h.failInstallation(true);
+      await boot(h);
+      h.failInstallation(false);
+      h.stopBeforeReady(exits);
+      const doc = h.session.doc as Ref<PatchDocument>;
+      const manifest = textFiles(doc.value.files)['package.json']! + '\n';
+      doc.value = {
+        ...doc.value,
+        files: { ...doc.value.files, 'package.json': { text: manifest } },
+      };
+      await Promise.all([
+        expect(h.pod.retry()).resolves.toBe(h.host),
+        vi.advanceTimersByTimeAsync(1000),
+      ]);
+      expect(h.pod.status.value.is).toBe('ready');
+      expect(h.network).toEqual([true, false, true, false]);
+      expect(h.starts).toHaveLength(1 + exits);
+      expect(await h.pod.readFile('package.json')).toBe(manifest);
+    },
+  );
 
   it('picks up a manifest corrected during the failed first install', async () => {
     const h = harness();
@@ -593,6 +606,31 @@ describe('explicit project preview retry', () => {
     expect(h.starts.filter(p => p.running)).toHaveLength(1);
     expect(h.create).toHaveBeenCalledTimes(1);
   });
+
+  it.each([true, false])(
+    'waits for the install result when a resumed builder exits before it is ready (npm fails: %s)',
+    async fails => {
+      const h = harness();
+      await boot(h);
+      const doc = h.session.doc as Ref<PatchDocument>;
+      h.failInstallation(fails);
+      h.stopBeforeReady(1);
+      const manifest = textFiles(doc.value.files)['package.json']! + '\n';
+      doc.value = {
+        ...doc.value,
+        files: { ...doc.value.files, 'package.json': { text: manifest } },
+      };
+      await vi.advanceTimersByTimeAsync(1000);
+      if (fails) {
+        expect(statusMessage(h.pod.status.value)).toMatch(/dependency installation failed/i);
+        expect(h.pod.retryable).toBe(true);
+        expect(h.starts).toHaveLength(2);
+      } else {
+        expect(h.pod.status.value.is).toBe('ready');
+        expect(h.starts).toHaveLength(3);
+      }
+    },
+  );
 
   it('keeps the install error if the resumed builder also stops', async () => {
     const h = harness();
