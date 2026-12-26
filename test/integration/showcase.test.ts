@@ -1438,6 +1438,60 @@ describe('each work does what its controls say', () => {
     expect(buzzing).toBeGreaterThan(1.3 * plain);
   }, 120000);
 
+  it('Tonic: the staff follows every string over ringing notes and picks up the cycle mid-drone', async () => {
+    const doc = build('tonic');
+    const beat = 60 / Number(doc.nodes.kbpm!.values.value);
+    const [left, right] = await render(doc, { seconds: 27 * beat });
+    const { default: canvas } = await import(
+      `data:text/javascript;base64,${Buffer.from(TONIC_CIRCLE).toString('base64')}`
+    );
+    const mono = left!.map((v, i) => (v + right![i]!) / 2);
+    function watch(fps: number, start: number) {
+      type Pluck = { t: number; i: number };
+      const ctx = fakeCanvas();
+      const f = {
+        state: {} as { plucks: Pluck[] },
+        w: 760,
+        h: 520,
+        t: 0,
+        dt: 1 / fps,
+        level: 0,
+        wave: new Float32Array(256),
+        value: (id: string) => doc.nodes[id]!.values.value,
+        color: () => '#000000',
+      };
+      const seen: Pluck[] = [];
+      canvas.setup(ctx, f);
+      for (let frame = Math.round(start * fps); frame / fps < 27 * beat; frame++) {
+        f.t = frame / fps;
+        // The analyser gives the canvas the RMS and every eighth sample from its last 2048.
+        const end = Math.round(f.t * SR);
+        let sum = 0;
+        for (let k = 0; k < 2048; k++) {
+          const sample = mono[end - 2048 + k] ?? 0;
+          sum += sample * sample;
+          if (k % 8 === 0) f.wave[k / 8] = sample;
+        }
+        f.level = Math.sqrt(sum / 2048);
+        canvas.draw(ctx, f);
+        const pluck = f.state.plucks.at(-1);
+        if (pluck && pluck !== seen.at(-1)) seen.push(pluck);
+      }
+      return seen;
+    }
+    for (const fps of [60, 120]) {
+      const plucks = watch(fps, 0);
+      expect(plucks).toHaveLength(27);
+      for (const [b, q] of plucks.entries()) {
+        expect(q.i).toBe(b % 4);
+        expect(Math.abs(q.t - b * beat)).toBeLessThan(0.06);
+      }
+    }
+    // Open during the second Sa. The low Sa marks the end of the cycle.
+    const late = watch(60, 2.5 * beat);
+    expect(late.map(q => q.i)).toEqual(Array.from({ length: 24 }, (_, b) => (b + 3) % 4));
+  }, 60000);
+
   it('Tonic: the staff takes the pace, the room’s rings the hall, and the tonic in the corner steps to the ends of its range', async () => {
     const doc = build('tonic');
     const values: Record<string, number | boolean> = {};
