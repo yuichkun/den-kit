@@ -30,13 +30,31 @@ export function desktopAI(root: string, data: string, parent: () => BrowserWindo
     read: async () => {
       await vault();
       const saved = readState<string | null>(accountsPath, () => null);
-      if (saved)
-        return JSON.parse(
-          (await safeStorage.decryptStringAsync(Buffer.from(saved, 'base64'))).result,
-        );
-      const fresh = newRegistrations();
-      await saveAccounts(fresh);
-      return fresh;
+      if (!saved) {
+        const fresh = newRegistrations();
+        await saveAccounts(fresh);
+        return fresh;
+      }
+      let result: string;
+      try {
+        result = (await safeStorage.decryptStringAsync(Buffer.from(saved, 'base64'))).result;
+      } catch (error) {
+        // Electron reports temporary failures separately. Keep the unreadable
+        // file until a verified sign-in replaces it.
+        if (
+          error instanceof Error &&
+          error.message ===
+            'Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.'
+        )
+          return newRegistrations();
+        throw Error('Could not open the saved ChatGPT sign-in.');
+      }
+      try {
+        return JSON.parse(result);
+      } catch {
+        // A different key can also produce unreadable text.
+        return newRegistrations();
+      }
     },
     save: saveAccounts,
     choose: async profiles => {

@@ -209,8 +209,9 @@ export class PlanAccounts {
   }
   remove(choice: AccountChoice) {
     return this.serialize(async () => {
-      const state = await this.service.read(),
-        p = selectedProfile(state, choice);
+      const state = await this.service.read();
+      if (state.profiles.length === 0) return;
+      const p = selectedProfile(state, choice);
       if (!p.tokens) return;
       const request = this.service.request ?? fetch;
       const get = await request(issuer + '/.well-known/openid-configuration', {
