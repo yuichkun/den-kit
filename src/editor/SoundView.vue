@@ -34,7 +34,7 @@ import KitNode from './KitNode.vue';
 import KitEdge from './KitEdge.vue';
 import Palette from './Palette.vue';
 import GridPalette from './GridPalette.vue';
-import { signalKind, typeGroup } from './grid-style.ts';
+import { cableKinds, typeGroup } from './grid-style.ts';
 import { theme } from './theme.ts';
 import { copySelection, duplicate, paste, typing } from './clipboard.ts';
 import { ADD_STEP, clearOffset, clearSpot } from './placement.ts';
@@ -160,17 +160,24 @@ watch(
   { immediate: true },
 );
 
+const cableKind = computed(() =>
+  cableKinds(
+    session.doc.value,
+    session.catalog,
+    session.validation.value.flat,
+    session.partPath.value,
+  ),
+);
 const edges = computed(() => {
   const doc = session.doc.value;
   // A cable takes the color the theme gives cables from its source's type, and a line
   // pattern for what it carries.
-  const look = (node: string, port: string) => {
-    const n = doc.nodes[node];
+  const look = (edge: PatchEdge) => {
+    const n = doc.nodes[edge.from.node];
     const def = n ? session.catalog.find(n.type) : undefined;
-    const p = n ? session.catalog.output(n, port) : undefined;
     return {
       color: `var(--cat-${typeGroup(def)}-cable)`,
-      kind: p ? signalKind(def, p, 'out') : 'audio',
+      kind: cableKind.value(edge.from),
     };
   };
   // A cable from copies is thick (one signal per copy); into a single input it is summed there.
@@ -187,7 +194,7 @@ const edges = computed(() => {
       selected: selectedEdges.value.includes(e.id),
       hidden: e.id === lifted.value?.id,
       data: {
-        ...look(e.from.node, e.from.port),
+        ...look(e),
         copies: copies(e.from.node),
         sums:
           copies(e.from.node) > 1 &&
