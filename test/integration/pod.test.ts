@@ -591,6 +591,34 @@ describe('pod session (test pod: real npm, Vite, tsc, ESLint, git)', () => {
       pod: pod.access(),
     });
 
+  it('keeps a folder intact and accepts another edit after the AI tries to write to the folder', async () => {
+    const ai = aiWorkspace();
+    const write = (path: string) => ai.call('kit_write_file', { path, content: '{}' });
+    expect((await write('assets/icons/labels.json')).success).toBe(true);
+    expect((await write('assets/icons')).success).toBe(false);
+    expect((await write('assets/icons/more.json')).success).toBe(true);
+    expect(await pod.readFile('assets/icons/labels.json')).toBe('{}');
+    expect((await pod.runForYou('ls')).changed).toEqual([]);
+    kit.undo();
+    kit.undo();
+  }, 60_000);
+
+  it('restores a refused ignore rule without handing hidden files to the next command', async () => {
+    const before = await pod.readFile('.gitignore');
+    const refused = await pod
+      .access()
+      .bash(
+        'echo scratch.ts >> .gitignore && echo stopped > scratch.ts && git check-ignore scratch.ts',
+        10_000,
+        () => ({ ok: false, message: 'Stopped' }),
+      );
+    expect(refused.result.exitCode).toBe(0);
+    expect(refused.refused).toBe('Stopped');
+    expect(await pod.readFile('.gitignore')).toBe(before);
+    expect((await pod.runForYou('ls')).changed).toEqual([]);
+    expect(await pod.readFile('scratch.ts')).toBeNull();
+  }, 60_000);
+
   it('reads the work and explicit AI writes even when git ignores them, leaving other ignored files alone', async () => {
     const ai = aiWorkspace();
     const path = 'src/vendor/dist/scale.js';

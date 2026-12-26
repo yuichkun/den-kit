@@ -3,7 +3,7 @@
 // what does not (a file the person changed that the AI has not read, a command
 // whose project another agent took meanwhile), and what they say when there is
 // no pod.
-import { textFiles } from '../../../src/work/files.ts';
+import { sha256, textFiles } from '../../../src/work/files.ts';
 import { assetsOf } from '../../../src/work/ui.ts';
 import { describe, expect, it } from 'vite-plus/test';
 import { catalog } from '../../../src/sound/blocks/index.ts';
@@ -339,11 +339,27 @@ describe('pod tools', () => {
       success: false,
       text: expect.stringContaining('Not kept: gen.sh (outside assets/).'),
     });
-    // A file the work already has as written is fine.
+  });
+  it('only reports a write with no changes when the work already holds those contents', async () => {
+    const { pod } = fakePod({});
+    const content = '<svg/>';
+    const bytes = new TextEncoder().encode(content);
+    const doc = starter('bass', catalog);
+    doc.files = {
+      'src/b.ts': { text: 'b' },
+      'assets/icon.svg': { hash: await sha256(bytes), bytes: bytes.length, type: 'image/svg+xml' },
+    };
+    const { ws } = workspace(pod, doc);
     pod.keepChanges = async () => ({ changes: {}, skipped: [] });
-    expect((await ws.call('kit_write_file', { path: 'src/b.ts', content: 'b' })).success).toBe(
-      true,
-    );
+    const write = (path: string, content: string) => ws.call('kit_write_file', { path, content });
+    expect((await write('src/b.ts', 'b')).success).toBe(true);
+    expect((await write('assets/icon.svg', content)).success).toBe(true);
+    for (const path of ['src/b.ts', 'src/missing.ts', 'assets/icon.svg']) {
+      const answer = await write(path, 'different');
+      expect(answer.success).toBe(false);
+      expect(answer.text).toContain(path);
+      expect(answer.text).not.toContain('Wrote');
+    }
   });
   it('reports how the code parts on the plugin are doing', async () => {
     const { pod, state } = fakePod({ 'src/parts/meter.ts': 'x' });

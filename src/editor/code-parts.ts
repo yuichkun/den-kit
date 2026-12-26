@@ -189,11 +189,12 @@ export class CodeParts {
     );
     let revision = 0;
     watch(
-      () => [pod.status.value.is, work(), this.fingerprint.value] as const,
-      async ([state, id, from]) => {
+      () => [pod.status.value.is, work(), this.fingerprint.value, pod.pendingChanges] as const,
+      async ([state, id, from, pending]) => {
         const current = ++revision;
         this.building.value = !!sandbox && state === 'ready' && this.built.value?.from !== from;
-        if (!this.building.value) return;
+        // A command can finish without changing the work. Resume the saved build after read-back.
+        if (!this.building.value || pending) return;
         const doc = session.doc.value;
         try {
           const files = await pod.buildParts(doc);

@@ -55,7 +55,7 @@ import type { LookResult } from '../screen/look.ts';
 
 import type { ToolOutput } from '../host/ai.ts';
 import type { Land, PodAccess, ReadBack } from '../workspace/pod-session.ts';
-import { isText, isTextPath, textFiles } from '../work/files.ts';
+import { isText, isTextPath, sha256, textFiles } from '../work/files.ts';
 import { describeKey, fileOf, type ChangeKey } from '../work/changes.ts';
 import { MAX_TEXT, fieldOf, joinLines, shown, within, type Line, type Mark } from './shown.ts';
 import { oneLine, pageOf, type Lists, type Row } from './pages.ts';
@@ -1399,6 +1399,16 @@ export class LlmWorkspace {
     const skipped = kept.skipped.find(s => s.startsWith(`${p.path} (`));
     if (skipped) return { success: false, text: `Not kept: ${skipped}.` };
     const news = await this.partNews(pod, p.path.startsWith('src/') ? 1500 : 0);
+    // A read-back with no changes can mean the work already has this file. Check the actual contents.
+    const file = this.deps.read().files[p.path];
+    const matches = isText(file)
+      ? file.text === content
+      : file?.hash && file.hash === (await sha256(new TextEncoder().encode(content)));
+    if (!matches)
+      return {
+        success: false,
+        text: `The work does not have ${p.path} as written. Read it again with kit_read_file before retrying.`,
+      };
     return {
       success: true,
       text: [

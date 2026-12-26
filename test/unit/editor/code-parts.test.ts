@@ -66,10 +66,14 @@ function setup(
     { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 1;\n' } },
   ]);
   // A workspace that stays idle until a test starts the builder.
+  const pending = ref(false);
   const pod = {
     available: true,
     reloads: ref(0),
     status: shallowRef<PodStatus>({ is: 'off' }),
+    get pendingChanges() {
+      return pending.value;
+    },
     buildParts: async (): Promise<ReturnType<typeof built> | null> => built(),
     ensure: vi.fn(async () => undefined),
     note: vi.fn(),
@@ -82,7 +86,7 @@ function setup(
       ),
   };
   const parts = new CodeParts(session, pod as never, host);
-  return { session, pod, parts, opened, closed, storage };
+  return { session, pod, parts, opened, closed, storage, pending };
 }
 
 const built = () => ({
@@ -174,6 +178,30 @@ describe("the editor's code parts", () => {
     expect(parts.source.baseUrl.value).toBe(before);
     expect(parts.source.reloads.value).toBe(reloads);
     expect(changes).toEqual([]);
+  });
+
+  it('builds the latest save when a command finishes without changing the work', async () => {
+    const { session, pod, parts, pending } = setup();
+    await parts.keep(built(), parts.builtFrom());
+    await parts.beforeLook(session.doc.value);
+    const build = vi.spyOn(pod, 'buildParts');
+    pod.status.value = { is: 'ready', message: 'Ready.' };
+    pending.value = true;
+    session.commit([
+      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 2;' } },
+    ]);
+    await nextTick();
+    session.commit([
+      { op: 'setProjectFiles', files: { 'src/parts/meter.ts': 'export default 3;' } },
+    ]);
+    await nextTick();
+    expect(build).not.toHaveBeenCalled();
+    const look = parts.beforeLook(session.doc.value);
+    await nextTick();
+    pending.value = false;
+    await look;
+    expect(build).toHaveBeenCalledExactlyOnceWith(session.doc.value);
+    expect(parts.built.value?.from).toBe(parts.builtFrom());
   });
 
   it('a screen check waits for the latest build and for its host to serve changed files', async () => {

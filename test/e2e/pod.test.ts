@@ -7,7 +7,7 @@
 // protocol are the real ones.
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Frame, Page } from 'playwright';
 import { instrumentSession } from '../fakes/instrument-session.ts';
@@ -1155,8 +1155,28 @@ describe('the Code view', () => {
     await page.getByTestId('file-text').fill(part('second'));
     await page.getByTestId('file-text').press('Control+s');
     await waitForPodFile(page, 'src/parts/probe.ts', part('second'));
-    assert.notEqual(await show('second'), first);
+    const second = await show('second');
+    assert.notEqual(second, first);
+
+    // A command that changes no project file must still let the save reach the preview.
+    await page.getByTestId('view-code').click();
+    await page.click('[data-file="src/parts/probe.ts"]');
+    const terminal = page.getByTestId('pod-command');
+    await terminal.fill('echo waiting; until test -f "$HOME/saved"; do sleep 0.05; done');
+    await terminal.press('Enter');
+    await page
+      .getByTestId('pod-log')
+      .locator('pre')
+      .filter({ hasText: /^waiting/ })
+      .waitFor();
+    await page.getByTestId('file-text').fill(part('third'));
+    await page.getByTestId('file-text').press('Control+s');
+    writeFileSync(join(h.pod!.homeOf(await kit(page, k => k.doc.value.id)), 'saved'), '');
+    await waitForPodFile(page, 'src/parts/probe.ts', part('third'));
+    assert.notEqual(await show('third'), second);
+    await kit(page, k => k.codeParts.beforeLook(k.doc.value));
     await kit(page, k => {
+      k.undo();
       k.undo();
       k.undo();
     });
