@@ -16,6 +16,7 @@ import { windowsSigning } from './package-desktop.ts';
 import { debugIdOf } from './source-maps.ts';
 
 const yaml = createRequire(import.meta.url)('js-yaml');
+const { parse: parsePlist } = createRequire(import.meta.url)('plist');
 
 export interface UpdateFile {
   url: string;
@@ -102,6 +103,21 @@ export function checkDebugIds(resources: string) {
     assert.ok(debugIdOf(code), `${name} carries no debug ID for crash reports.`);
 }
 
+export function checkMacEntitlements(bundle: string, xml: string) {
+  const entitlements = parsePlist(xml);
+  for (const key of [
+    'com.apple.security.cs.allow-jit',
+    'com.apple.security.device.audio-input',
+    'com.apple.security.device.camera',
+  ])
+    assert.equal(entitlements[key], true, `${bundle} must grant ${key}.`);
+  for (const key of [
+    'com.apple.security.cs.allow-unsigned-executable-memory',
+    'com.apple.security.cs.disable-library-validation',
+  ])
+    assert.ok(!Object.hasOwn(entitlements, key), `${bundle} must not grant ${key}.`);
+}
+
 async function checkApp(
   app: string,
   arch: MacArch,
@@ -119,6 +135,7 @@ async function checkApp(
     /voice/i,
     'den-kit does not offer voice input.',
   );
+  assert.ok(plist(app, 'NSCameraUsageDescription'), `${app} must explain camera access.`);
   assert.equal(
     plist(app, 'CFBundleDocumentTypes:0:CFBundleTypeExtensions:0'),
     'denkit',
@@ -171,17 +188,18 @@ async function checkApp(
       new RegExp(`TeamIdentifier=${options.team}\\b`),
       `${app} is signed by another team.`,
     );
-  const entitlements = execFileSync('codesign', ['-d', '--entitlements', '-', '--xml', app], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  for (const key of ['com.apple.security.cs.allow-jit', 'com.apple.security.device.audio-input'])
-    assert.ok(entitlements.includes(key), `${key} is missing.`);
-  for (const key of [
-    'com.apple.security.cs.allow-unsigned-executable-memory',
-    'com.apple.security.cs.disable-library-validation',
-  ])
-    assert.ok(!entitlements.includes(key), `${key} must not be granted.`);
+  const frameworks = join(app, 'Contents/Frameworks');
+  const helpers = readdirSync(frameworks).filter(
+    name => name.includes(' Helper') && name.endsWith('.app'),
+  );
+  assert.ok(helpers.length, `${app} has no Electron helpers.`);
+  for (const bundle of [app, ...helpers.map(name => join(frameworks, name))]) {
+    const xml = execFileSync('codesign', ['-d', '--entitlements', '-', '--xml', bundle], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    checkMacEntitlements(bundle, xml);
+  }
   if (!options.notarized) return;
   // stapler compares the stapled ticket with the one at Apple's ticket service, so a dropped connection is retried.
   await withNetworkRetries(`xcrun stapler validate -v ${app}`, () =>
