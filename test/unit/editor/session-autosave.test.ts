@@ -2,14 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { KitSession, RECORD_PREFIX } from '../../../src/editor/session.ts';
 import type { Host } from '../../../src/host/index.ts';
+import * as persistence from '../../../src/work/persistence.ts';
 import { starter } from '../../../src/work/starters.ts';
 
 function session(deferAutosave = false, host?: Host) {
   const setItem = vi.fn<(key: string, value: string) => void>();
+  const flush = vi.fn(async () => {});
   const kit = new KitSession({
     host,
     deferAutosave,
-    storage: { getItem: () => null, setItem, removeItem() {} },
+    storage: { getItem: () => null, setItem, removeItem() {}, flush },
     createWorker: () =>
       ({ postMessage() {}, terminate() {}, onmessage: null, onerror: null }) as never,
     engine: { setParam() {}, setAssets() {}, unload() {}, running: false } as never,
@@ -24,7 +26,14 @@ function session(deferAutosave = false, host?: Host) {
     expect(key).toBe(`${RECORD_PREFIX}work`);
     return JSON.parse(JSON.parse(value).text).name;
   };
-  return { kit, save, setItem, edit, savedName };
+  return { kit, save, setItem, edit, savedName, flush };
+}
+
+function withProject() {
+  const s = session();
+  const sync = vi.fn(async () => {});
+  s.kit.pod = { flush: sync } as unknown as KitSession['pod'];
+  return { ...s, sync };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -36,6 +45,61 @@ afterEach(() => {
 });
 
 describe('autosave', () => {
+  it('keeps an AI edit made during project sync without waiting for the debounce', async () => {
+    const { kit, edit, savedName, sync } = withProject();
+    edit('First');
+    sync.mockImplementationOnce(async () => {
+      expect(savedName()).toBe('First');
+      const result = kit.commit([{ op: 'setName', name: 'Last' }], {
+        author: { kind: 'ai-llm', take: 'test' },
+      });
+      expect(result.ok).toBe(true);
+    });
+    await kit.flush();
+    expect(savedName()).toBe('Last');
+  });
+
+  it('reports a write refused during project sync and allows a retry', async () => {
+    const { kit, edit, savedName, sync, flush } = withProject();
+    edit('First');
+    sync.mockImplementationOnce(async () => {
+      edit('Last');
+      await vi.advanceTimersByTimeAsync(250);
+      expect(savedName()).toBe('Last');
+      flush.mockRejectedValueOnce(new Error('Not saved'));
+    });
+    await expect(kit.flush()).rejects.toThrow('Not saved');
+    await kit.flush();
+    expect(savedName()).toBe('Last');
+  });
+
+  it('does not claim success if the work changes again during the final write', async () => {
+    const { kit, edit, savedName, sync, flush } = withProject();
+    sync.mockImplementationOnce(async () => {
+      edit('During project sync');
+      flush.mockImplementationOnce(async () => edit('During the write'));
+    });
+    await expect(kit.flush()).rejects.toThrow('The work changed while saving');
+    await kit.flush();
+    expect(savedName()).toBe('During the write');
+  });
+
+  it('reports a serialization failure even though no write reached storage', async () => {
+    const { kit, edit, setItem, savedName, sync } = withProject();
+    edit('First');
+    await kit.flush();
+    edit('Last');
+    vi.spyOn(persistence, 'makeSaveRecord').mockImplementationOnce(() => {
+      throw new RangeError('Invalid string length');
+    });
+    await expect(kit.flush()).rejects.toThrow('Not saved');
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(savedName()).toBe('First');
+    await kit.flush();
+    expect(savedName()).toBe('Last');
+  });
+
   it('isolates independent copies of a starter and refuses a conflicting hosted work', async () => {
     const request = vi.fn(async (_name: string, _options: unknown, grant: (lock: null) => void) =>
       grant(null),

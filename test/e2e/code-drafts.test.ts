@@ -20,6 +20,9 @@ const mk = (expr: string) =>
   `import { defineSubgraph, type Node } from '@unworklet/core';\nexport default defineSubgraph(() => ({\n  tick(i: { in: Node<'f32'> }) {\n    return { out: ${expr} };\n  },\n}));\n`;
 const notice = '[data-testid=code-notice]';
 const action = (name: string) => `${notice} button[data-action=${name}]`;
+// Check the browser's leave guard without closing the editor.
+const canLeaveTab = (page: Page) =>
+  page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
 
 type Options = Parameters<typeof openKit>[1];
 
@@ -37,6 +40,11 @@ async function openCodebox(options?: Options) {
             type: 'kit.codebox',
             pos: { x: 0, y: 600 },
             code,
+            // An edit from kit_apply_ops can give the port fields in either order.
+            ports: {
+              inputs: [{ type: 'signal', id: 'in' }],
+              outputs: [{ type: 'signal', id: 'out' }],
+            },
           },
         },
       ]),
@@ -73,6 +81,25 @@ const setCanvasCode = (page: Page, code: string) =>
   kit(page, (k, c) => k.commit([{ op: 'updateElement', id: 'canvas1', set: { code: c } }]), code);
 
 describe('code editors and changes to the work', () => {
+  it('codebox: a port edit counts as a draft, the order of its fields does not', async () => {
+    const { page, errors, source } = await openCodebox();
+    const editor = page.getByTestId('codebox-editor');
+    const apply = editor.getByRole('button', { name: 'Apply', exact: true });
+    const type = editor.locator('.port select').first();
+    assert.ok(await apply.isDisabled());
+    const revision = await kit(page, k => k.doc.value.revision);
+    await source.press('ControlOrMeta+Enter');
+    assert.equal(await kit(page, k => k.doc.value.revision), revision);
+    await type.selectOption('gate');
+    assert.ok(await apply.isEnabled());
+    assert.equal(await canLeaveTab(page), false);
+    await type.selectOption('signal');
+    assert.ok(await apply.isDisabled());
+    assert.equal(await canLeaveTab(page), true);
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
+
   it('codebox: an untouched editor follows the work; an edited one says so and never overwrites unasked', async () => {
     const { page, errors, source } = await openCodebox();
     // Nothing typed yet: the editor shows the new code, and its problems are about what it shows.
@@ -264,6 +291,7 @@ for (const [name, open, keep] of [
       questions.push(dialog.type());
       await dialog.dismiss();
     });
+    assert.equal(await quit(), true, 'Opening the editor alone leaves no draft');
     const edit = `${await source.inputValue()}\n${marker}`;
     await source.fill(edit);
     assert.equal(await quit(), false);
@@ -278,6 +306,7 @@ for (const [name, open, keep] of [
   it(`${name}: canceling tab close keeps the edit, and a kept edit survives reload`, async () => {
     const { page, source } = await open();
     await page.evaluate(() => sessionStorage.setItem('kit-e2e-keep', '1'));
+    assert.equal(await canLeaveTab(page), true, 'Opening the editor alone leaves no draft');
     const edit = `${await source.inputValue()}\n${marker}`;
     await source.fill(edit);
     const [question] = await Promise.all([

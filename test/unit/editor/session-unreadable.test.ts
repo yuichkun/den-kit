@@ -44,6 +44,29 @@ const session = (storage: StorageLike) =>
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('a saved work that cannot be read when the editor opens', () => {
+  it('saves a new edit if the recovery copy finishes while flushing', async () => {
+    const s = host(false);
+    const write = s.write;
+    let release!: () => void;
+    const copy = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    s.write = async (key, value) => {
+      if (key !== WORK) await copy;
+      await write(key, value);
+    };
+    const records = await hostRecords(s, RECORD_PREFIX);
+    const kit = session(records);
+    kit.restore('bass');
+    kit.commit([{ op: 'setName', name: 'New work' }]);
+    const saving = kit.flush();
+    await settle();
+    expect(s.data.get(WORK)).toBe(UNREADABLE);
+    release();
+    await saving;
+    expect(JSON.parse(s.data.get(WORK)!).text).toContain('"name": "New work"');
+  });
+
   it('is copied, and the starter is saved in its place only once the copy is kept', async () => {
     const s = host(false);
     const records = await hostRecords(s, RECORD_PREFIX);

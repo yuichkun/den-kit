@@ -157,7 +157,10 @@ export async function startEditor(host: Host, options: EditorOptions): Promise<K
     app.lifecycle.beforeQuit({
       hasDraft,
       save: () => session.flush(),
-      close: () => session.usage?.stop(),
+      close: () => {
+        session.llm?.stop();
+        session.usage?.stop();
+      },
     });
   } else {
     // Leave the browser's back/forward cache alone while there is nothing to lose.

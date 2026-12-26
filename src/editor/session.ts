@@ -2115,14 +2115,27 @@ export class KitSession {
     this.saveMaxTimer ??= setTimeout(() => this.saveNow(), 2000);
   }
   async flush() {
-    await this.finishMyParts();
-    this.saveNow();
+    let saved: PatchDocument | undefined;
     try {
-      await this.storage?.flush?.();
+      saved = await this.flushRecords();
     } finally {
       await this.pod?.flush();
     }
+    // A pending AI tool can still edit the work while the project disk syncs.
+    // Save that edit immediately. If it changes again during the write, ask before leaving.
+    const latest = await this.flushRecords(saved);
+    if (latest && latest !== this.doc.value) throw new Error('The work changed while saving.');
   }
+  private async flushRecords(saved?: PatchDocument) {
+    await this.finishMyParts();
+    const work = this.doc.value;
+    const prepared = saved === work || this.saveNow();
+    await this.storage?.flush?.();
+    if (prepared === false) throw new Error(`Not saved: ${AUTOSAVE_KEY}.`);
+    // A recovery copy can finish while we wait. Only skip a record we actually wrote.
+    return prepared ? work : undefined;
+  }
+  /** True when queued, false on failure, undefined while saving is on hold. */
   saveNow() {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
@@ -2134,11 +2147,14 @@ export class KitSession {
     }
     if (this.refused.value || !this.storage) return;
     const recovery = this.autosaveRecovery.value;
-    if (this.autosaveHeld || (recovery && recovery.status !== 'kept')) return;
+    if (this.autosaveHeld || recovery?.status === 'pending') return;
+    if (recovery?.status === 'failed') return false;
     try {
       this.storage.setItem(AUTOSAVE_KEY, JSON.stringify(makeSaveRecord(this.doc.value)));
+      return true;
     } catch {
       this.recordNotSaved(AUTOSAVE_KEY);
+      return false;
     }
   }
   /** Read which conversation is a work's, from the host's storage. */
