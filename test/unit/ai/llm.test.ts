@@ -221,6 +221,56 @@ describe('checking music edits', () => {
     t.done(follow.id);
     expect(line(follow.id).note).toBeUndefined();
   });
+
+  const sample = (name: string, digit: string) => ({
+    id: `assets/${name}`,
+    name,
+    mime: 'audio/wav',
+    bytes: 64,
+    hash: `sha256-${digit.repeat(64)}`,
+  });
+  const bell = sample('bell.wav', '1');
+  const clap = sample('clap.wav', '2');
+
+  async function changeSample(node: string, sound: string, value: string) {
+    const made = session.commit([
+      { op: 'addAsset', asset: bell },
+      { op: 'addAsset', asset: clap },
+      { op: 'addNode', node: { id: 'hit', type: 'den.samplePlayer', config: { sound } } },
+      { op: 'addNode', node: { id: 'spare', type: 'den.samplePlayer', config: { sound } } },
+      { op: 'connect', from: { node: 'hit', port: 'out' }, to: { node: 'out1', port: 'right' } },
+    ]);
+    if (!made.ok) throw made.error;
+    const { id } = llm.run('Change the sample');
+    const edit = await t.call(id, 'edit', 'kit_apply_ops', {
+      ops: [{ op: 'setConfig', node, key: 'sound', value }],
+    });
+    expect(edit.success, edit.text).toBe(true);
+    expect(session.doc.value.nodes[node]!.config.sound).toBe(value);
+    const finish = await t.call(id, 'finish', 'kit_finish', { summary: 'Changed the sample.' });
+    t.done(id);
+    return { edit, finish, note: line(id).note };
+  }
+
+  it.each([
+    ['', bell.id],
+    [bell.id, clap.id],
+    [bell.id, ''],
+  ])('requires a listen when the Sampler changes from "%s" to "%s"', async (from, to) => {
+    const { edit, finish, note } = await changeSample('hit', from, to);
+    expect(edit.text).toContain('Check with kit_listen before kit_finish.');
+    expect(edit.text).not.toContain('The sound is unchanged.');
+    expect(finish.success).toBe(false);
+    expect(finish.text).toContain('kit_listen');
+    expect(note).toBe('The AI did not check the final sound.');
+  });
+
+  it('can finish without listening when only a disconnected Sampler changes', async () => {
+    const { edit, finish, note } = await changeSample('spare', bell.id, clap.id);
+    expect(edit.text).toContain('The sound is unchanged.');
+    expect(finish.success).toBe(true);
+    expect(note).toBeUndefined();
+  });
 });
 
 describe('a request', () => {
