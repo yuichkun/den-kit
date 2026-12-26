@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:http';
 import { dirname, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Page } from 'playwright';
+import type { FrameLocator, Page } from 'playwright';
 import { nodeFetch } from '../../sandbox/node.ts';
 import { answerShare, type ShareFiles } from '../../sandbox/share.ts';
 import { toneWav } from '../../src/editor/story-tone.ts';
@@ -139,6 +139,43 @@ async function listen(server: Server) {
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 }
 
+/** The browser or device suspends the sound, as when another app takes the device. */
+async function suspend(player: Page | FrameLocator) {
+  await player.getByTestId('player').evaluate(() => (window as any).__player.engine.ctx.suspend());
+  await player
+    .getByTestId('player-message')
+    .filter({ hasText: /Click anywhere or press a key to resume\./ })
+    .waitFor();
+}
+
+async function resumed(player: Page | FrameLocator) {
+  await player.getByTestId('player-message').waitFor({ state: 'detached', timeout: 10000 });
+  const root = player.locator('[data-testid=player][data-state=playing]');
+  assert.equal(await root.evaluate(() => (window as any).__player.engine.ctx.state), 'running');
+}
+
+/** Press the same spot whether the part or the player takes the pointer. */
+async function resumeOverPart(page: Page, player: Page | FrameLocator) {
+  const frame = player.locator('[data-element=meter1] iframe');
+  const box = (await frame.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.click(x, y);
+  assert.ok(await frame.evaluate(el => el === document.activeElement));
+  await suspend(player);
+  await page.keyboard.press('a');
+  await resumed(player);
+  await suspend(player);
+  await page.mouse.click(x, y);
+  await resumed(player);
+  await suspend(player);
+  await page.touchscreen.tap(x, y);
+  await resumed(player);
+  // The part takes the pointer again once the sound returns.
+  await page.mouse.click(x, y);
+  assert.ok(await frame.evaluate(el => el === document.activeElement));
+}
+
 /** Let Chromium send the frame and referrer headers and enforce the policy on both nested frames. */
 async function playShare(page: Page, build: Map<string, Uint8Array>) {
   const isPlayer = (path: string) => path === PLAYER_PAGE || path.startsWith(PLAYER_FOLDER);
@@ -209,6 +246,7 @@ async function playShare(page: Page, build: Map<string, Uint8Array>) {
     { timeout: 10_000 },
   );
   await page.keyboard.up('a');
+  await resumeOverPart(page, player);
   assert.equal(played.length, 1, 'the first sound is reported once');
 }
 
@@ -296,6 +334,11 @@ describe('the playable build', () => {
                 'assets/notes.json': notes,
               },
             },
+            // Even a work that insists its meter takes the pointer needs the player to hear a press to resume.
+            {
+              op: 'setLook',
+              look: { css: '[data-element=meter1] iframe { pointer-events: auto !important }' },
+            },
             // A knob on the plugin that sets the filter's cutoff.
             {
               op: 'addNode',
@@ -380,7 +423,7 @@ describe('the playable build', () => {
         'cross-origin-resource-policy': 'cross-origin',
         'cross-origin-embedder-policy': 'require-corp',
       });
-      const player = await h.browser.newPage();
+      const player = await h.browser.newPage({ hasTouch: true });
       const playerErrors: string[] = [];
       player.on('pageerror', e => playerErrors.push(e.message));
       await player.goto(`${site}/index.html?parts=${encodeURIComponent(`${partsSite}/`)}`);
@@ -471,6 +514,7 @@ describe('the playable build', () => {
       );
       const manifest = await (await fetch(`${site}/build.json`)).text();
       assert.equal(manifest, new TextDecoder().decode(build.get('build.json')));
+      await resumeOverPart(player, player);
       // Opened without ?played=, the page reports its sound nowhere.
       assert.deepEqual(sent, []);
       await playShare(player, build);
@@ -1212,20 +1256,6 @@ describe('the player page', () => {
       }
       return max;
     });
-  /** The browser or device suspends the sound, as when another app takes the device. */
-  async function suspend(player: Page) {
-    await player.evaluate(() => (window as any).__player.engine.ctx.suspend());
-    await player.waitForSelector('[data-testid=player-message]');
-    assert.match(
-      (await player.textContent('[data-testid=player-message]')) ?? '',
-      /Click anywhere or press a key to resume\./,
-    );
-  }
-  const resumed = (player: Page) =>
-    player.waitForFunction(() => (window as any).__player.engine.ctx.state === 'running', null, {
-      timeout: 10000,
-    });
-
   it("starts the sound on a click anywhere on the page or a key press, showing the work's name and keys until then", async () => {
     const site = await serve(build, ISOLATED);
     const name: string = json(build.get('build.json')).document.name;
@@ -1253,7 +1283,9 @@ describe('the player page', () => {
     await suspend(player);
     await player.mouse.click(10, 10);
     await resumed(player);
-    await player.waitForSelector('[data-testid=player-message]', { state: 'detached' });
+    await suspend(player);
+    await player.getByTestId('player-message').click();
+    await resumed(player);
     // A note key brings the sound back and plays its note.
     await suspend(player);
     await player.keyboard.down('a');
