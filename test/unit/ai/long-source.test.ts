@@ -46,19 +46,20 @@ async function run(edits: Intent[], ...rounds: ToolCall[][]) {
   const unexpected = (): never => {
     throw Error('Unexpected project operation');
   };
+  const pod = {
+    unavailable: () => null,
+    ensure: async () => {},
+    projectDir: () => '/work',
+    readFile: async (path: string) => textFiles(session.doc.value.files)[path] ?? null,
+    bash: unexpected,
+    writeFile: unexpected,
+    keepChanges: unexpected,
+    parts: unexpected,
+    status: unexpected,
+  };
   const { ws } = editor({
     read: () => session.doc.value,
-    pod: {
-      unavailable: () => null,
-      ensure: async () => {},
-      projectDir: () => '/work',
-      readFile: async path => textFiles(session.doc.value.files)[path] ?? null,
-      bash: unexpected,
-      writeFile: unexpected,
-      keepChanges: unexpected,
-      parts: unexpected,
-      status: unexpected,
-    },
+    pod,
     land: (ops, label, seen, reread) => {
       const author = { kind: 'ai-llm', take: 'art', trace: 'art' } as const;
       const result = session.commit(ops, { author, label, seen, reread });

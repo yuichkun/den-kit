@@ -53,7 +53,8 @@ import { PICTURE_DOC, SHOWCASE_ASSETS } from '../screen/showcase/assets.ts';
 import { checkPlugin, formatPluginIssue } from '../screen/checks.ts';
 import type { LookResult } from '../screen/look.ts';
 
-import { MAX_TOOL_TEXT, type ToolOutput } from '../host/ai.ts';
+import { MAX_TOOL_TEXT } from '../host/ai.ts';
+import type { ToolOutput } from '../host/ai.ts';
 import type { PodAccess, ReadBack } from '../workspace/pod-session.ts';
 import { isText, isTextPath, textFiles } from '../work/files.ts';
 import { describeKey, fileOf, type ChangeKey } from '../work/changes.ts';
