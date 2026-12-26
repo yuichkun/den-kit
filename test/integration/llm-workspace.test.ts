@@ -22,6 +22,13 @@ beforeAll(async () => {
   registry = await loadRegistry();
 });
 
+const wire = (a: string, b: string, replace = false): Intent => ({
+  op: 'connect',
+  from: { node: a.split('.')[0]!, port: a.split('.')[1]! },
+  to: { node: b.split('.')[0]!, port: b.split('.')[1]! },
+  replace,
+});
+
 function realWorkspace(doc = starter('bass', catalog), more: Partial<WorkspaceDeps> = {}) {
   const state: { live: PatchDocument } = { live: doc };
   const ws = new LlmWorkspace({
@@ -158,11 +165,6 @@ describe('LLM tool loop (real compile and render)', () => {
       contents.set(hash, bytes);
       return { op: 'addAsset', asset: { id, name: id.slice(7), mime, bytes: bytes.length, hash } };
     };
-    const wire = (a: string, b: string): Intent => ({
-      op: 'connect',
-      from: { node: a.split('.')[0]!, port: a.split('.')[1]! },
-      to: { node: b.split('.')[0]!, port: b.split('.')[1]! },
-    });
     const deps: Partial<WorkspaceDeps> = {
       readAsset: async a => contents.get(a.hash ?? '') ?? null,
       // Node has no audio decoder: a second of a steady level stands in for the file.
@@ -233,6 +235,47 @@ export default defineSubgraph(() => {
     );
     expect(missing.text).toMatch(/Not loaded.*assets\/tone\.wav/);
   }, 120000);
+
+  it.each(['kit.mul', 'kit.add', 'den.dynamics'])(
+    'plays the bass and Audio In together through %s',
+    async type => {
+      const ws = realWorkspace();
+      const edit = await ws.call('kit_apply_ops', {
+        ops: [
+          { op: 'addNode', node: { id: 'input', type: 'kit.audioIn' } },
+          { op: 'addNode', node: { id: 'combine', type } },
+          ...(type === 'den.dynamics'
+            ? [
+                wire('gain1.out', 'combine.left'),
+                wire('input.left', 'combine.sidechainLeft'),
+                wire('input.right', 'combine.sidechainRight'),
+                wire('combine.left', 'out1.left', true),
+                wire('combine.right', 'out1.right', true),
+              ]
+            : [
+                wire('gain1.out', 'combine.a'),
+                wire('input.left', 'combine.b'),
+                wire('combine.out', 'out1.left', true),
+              ]),
+        ],
+      });
+      expect(edit.success, edit.text).toBe(true);
+      const listen = () => ws.call('kit_listen', { phrase: 'bass', seconds: 1 });
+      const heard = await listen();
+      expect(heard.success).toBe(true);
+      expect(heard.text).toContain('"silent":false');
+      if (type === 'kit.add') {
+        const mute = await ws.call('kit_apply_ops', {
+          ops: [{ op: 'setValue', node: 'gain1', port: 'gain', value: 0 }],
+        });
+        expect(mute.success).toBe(true);
+        const inputOnly = await listen();
+        expect(inputOnly.text).toContain('"silent":false');
+        expect(inputOnly.text).not.toBe(heard.text);
+      }
+    },
+    120000,
+  );
 
   it('an effect patch is heard through its test input', async () => {
     const ws = realWorkspace(starter('chorus', catalog));
