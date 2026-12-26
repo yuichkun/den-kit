@@ -1,9 +1,8 @@
 // Echo Line — a tape echo run as one line, from what goes in to what comes back.
-// The input is driven onto tape (a soft clip), trimmed, and played back by
+// The two inputs are averaged, driven onto tape (a soft clip), trimmed and played back by
 // two heads: the first at the repeat time, the second 1.5× later on the right.
 // Intensity feeds the first head back; Tone darkens each pass; Wow wobbles the
-// tape; Hiss adds its noise at the output. The dry signal passes untouched
-// beside the echoes.
+// tape; Hiss adds its noise at the output. The dry signal stays in stereo.
 // The design follows the thinking of SIG CRUISER (iF DESIGN AWARD 2022), the
 // interface that lets one operator run a whole filling line: the line drawn in
 // order on one screen, each station with its state where it sits, quick to
@@ -331,6 +330,11 @@ export function tapeecho(catalog: Catalog) {
     [
       // ---- sound ----
       add('in1', 'kit.audioIn'),
+      add('mono1', 'kit.mix', {
+        label: 'Tape input',
+        config: { channels: 2 },
+        values: { level1: 0.5, level2: 0.5 },
+      }),
       add('rec1', 'kit.tanh', { label: 'Record (drive)', values: { drive: 1.4 } }),
       add('trim1', 'kit.gain', { label: 'Trim', values: { gain: 0.7 } }),
       add('tape1', 'den.delayFx', {
@@ -367,7 +371,9 @@ export function tapeecho(catalog: Catalog) {
       add('outl1', 'kit.tanh', { label: 'Out L', values: { drive: 1 } }),
       add('outr1', 'kit.tanh', { label: 'Out R', values: { drive: 1 } }),
       add('out1', 'kit.out'),
-      wire('in1.left', 'rec1.in'),
+      wire('in1.left', 'mono1.in1'),
+      wire('in1.right', 'mono1.in2'),
+      wire('mono1.out', 'rec1.in'),
       wire('rec1.out', 'trim1.in'),
       wire('trim1.out', 'tape1.left'),
       wire('head2.out', 'tape1.timeRightSeconds'),
